@@ -109,7 +109,7 @@ interface OpenRouterResponse {
     prompt_tokens_details?: {
       cached_tokens?: number;
     };
-    /** OpenAI's shape, which OpenRouter keeps for every routed provider: reasoning tokens inside completion_tokens. */
+    /** OpenAI's field for the reasoning count, inside completion_tokens; OpenRouter normalises the count to it, while a routed provider's own usage fields can ride beside it (the cache fields below). */
     completion_tokens_details?: { reasoning_tokens?: number } | null;
   };
 }

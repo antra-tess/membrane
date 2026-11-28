@@ -97,9 +97,30 @@ interface OpenAIResponse {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    /** OpenAI's shape, which the servers this fronts mostly keep: reasoning tokens inside completion_tokens. */
+    /** Reasoning tokens: inside completion_tokens on OpenAI's shape, outside it
+     *  on xAI's. The total tells the two apart (outputOf). */
     completion_tokens_details?: { reasoning_tokens?: number } | null;
   };
+}
+
+/**
+ * The output count and the reasoning count a compatible endpoint reports.
+ * OpenAI's shape keeps reasoning tokens inside completion_tokens, and
+ * total_tokens = prompt + completion. xAI's keeps them outside: total_tokens
+ * = prompt + completion + reasoning (its docs' example: 663 + 50 + 124 =
+ * 837). The total tells the two apart, so either endpoint's output is whole
+ * and thinkingTokens is inside it, as the field means. A total that is
+ * missing, or fits neither sum, is read as OpenAI's shape, as before.
+ */
+export function outputOf(usage: OpenAIResponse['usage']): { outputTokens: number; thinkingTokens?: number } {
+  const completion = usage?.completion_tokens ?? 0;
+  const reasoning = usage?.completion_tokens_details?.reasoning_tokens;
+  if (typeof reasoning !== 'number') return { outputTokens: completion };
+  const prompt = usage?.prompt_tokens;
+  const total = usage?.total_tokens;
+  const outside = typeof prompt === 'number' && typeof total === 'number' && reasoning > 0
+    && total === prompt + completion + reasoning;
+  return { outputTokens: outside ? completion + reasoning : completion, thinkingTokens: reasoning };
 }
 
 export interface OpenAICompatibleAdapterConfig {
@@ -516,8 +537,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       stopSequence: undefined,
       usage: {
         inputTokens: response.usage?.prompt_tokens ?? 0,
-        outputTokens: response.usage?.completion_tokens ?? 0,
-        ...(typeof response.usage?.completion_tokens_details?.reasoning_tokens === 'number' ? { thinkingTokens: response.usage.completion_tokens_details.reasoning_tokens } : {}),
+        ...outputOf(response.usage),
       },
       ...unreportedUsage(response.usage?.prompt_tokens, response.usage?.completion_tokens),
       model: response.model ?? requestedModel,
@@ -540,8 +560,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       stopSequence: undefined,
       usage: {
         inputTokens: streamUsage?.prompt_tokens ?? 0,
-        outputTokens: streamUsage?.completion_tokens ?? 0,
-        ...(typeof streamUsage?.completion_tokens_details?.reasoning_tokens === 'number' ? { thinkingTokens: streamUsage.completion_tokens_details.reasoning_tokens } : {}),
+        ...outputOf(streamUsage),
       },
       ...unreportedUsage(streamUsage?.prompt_tokens, streamUsage?.completion_tokens),
       model: requestedModel,

@@ -43,8 +43,11 @@ export interface CallUsage extends BasicUsage {
    * visible-output count, already INCLUDED in `outputTokens` (they are billed
    * at the output rate). Surfaced so a caller can attribute spend to thinking;
    * summing it with `outputTokens` would double-count. Sources: Gemini's
-   * `thoughtsTokenCount`, and `reasoning_tokens` on the four OpenAI-shaped
-   * adapters (OpenAI chat and Responses, OpenRouter, openai-compatible).
+   * `thoughtsTokenCount`; `reasoning_tokens` on the four OpenAI-shaped
+   * adapters (OpenAI chat and Responses, OpenRouter, openai-compatible — where
+   * an endpoint counts it outside `completion_tokens`, as xAI's does, the
+   * adapter folds it in, so the rule holds); and Anthropic's
+   * `output_tokens_details.thinking_tokens`.
    */
   thinkingTokens?: number;
 

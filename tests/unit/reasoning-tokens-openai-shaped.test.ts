@@ -59,7 +59,7 @@ describe('reasoning tokens reach thinkingTokens, inside outputTokens as the API 
     const request = { ...chatRequest, model: 'openai/gpt-5.6-sol' };
     stubChat(usage, 'openai/gpt-5.6-sol');
     const whole = await new OpenRouterAdapter({ apiKey: 'or-test' }).complete(request);
-    expect(whole.usage).toMatchObject({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40, cacheReadTokens: 30 });
+    expect(whole.usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40, cacheReadTokens: 30, cacheConvention: 'cache-inclusive' });
     stubFetchWithSseLines([
       '{"choices":[{"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}',
       '{"choices":[{"delta":{},"finish_reason":"stop"}]}',
@@ -67,7 +67,7 @@ describe('reasoning tokens reach thinkingTokens, inside outputTokens as the API 
       '[DONE]',
     ]);
     const streamed = await new OpenRouterAdapter({ apiKey: 'or-test' }).stream(request, { onChunk: () => {} } as any);
-    expect(streamed.usage).toMatchObject({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40, cacheReadTokens: 30 });
+    expect(streamed.usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40, cacheReadTokens: 30, cacheConvention: 'cache-inclusive' });
   });
 
   it('OpenAIResponsesAPIAdapter, whole response and stream', async () => {
@@ -117,5 +117,60 @@ describe('reasoning tokens reach thinkingTokens, inside outputTokens as the API 
     stubChat({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 160, completion_tokens_details: { reasoning_tokens: 0 } });
     const zero = await new OpenAIAdapter({ apiKey: 'sk-test' }).complete(chatRequest);
     expect(zero.usage.thinkingTokens).toBe(0);
+  });
+
+  it('OpenAICompatibleAdapter: an endpoint that counts reasoning outside completion_tokens (xAI) is read by its total, so the output is whole', async () => {
+    // xAI's docs' example: prompt 663, completion 50, reasoning 124, total 837.
+    const xai = { prompt_tokens: 663, completion_tokens: 50, total_tokens: 837, completion_tokens_details: { reasoning_tokens: 124 } };
+    const adapter = () => new OpenAICompatibleAdapter({ baseURL: 'http://localhost:9/v1', apiKey: 'zz-key' });
+    stubChat(xai, 'grok-4');
+    const whole = await adapter().complete({ ...chatRequest, model: 'grok-4' });
+    expect(whole.usage).toEqual({ inputTokens: 663, outputTokens: 174, thinkingTokens: 124 });
+    stubFetchWithSseLines([
+      '{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}',
+      JSON.stringify({ choices: [], usage: xai }),
+      '[DONE]',
+    ]);
+    const streamed = await adapter().stream({ ...chatRequest, model: 'grok-4' }, { onChunk: () => {} } as any);
+    expect(streamed.usage).toEqual({ inputTokens: 663, outputTokens: 174, thinkingTokens: 124 });
+    // A total that fits neither sum, or none, is OpenAI's shape, as before.
+    stubChat({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 999, completion_tokens_details: { reasoning_tokens: 40 } }, 'zz-model');
+    expect((await adapter().complete({ ...chatRequest, model: 'zz-model' })).usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40 });
+    stubChat({ prompt_tokens: 100, completion_tokens: 60, completion_tokens_details: { reasoning_tokens: 40 } }, 'zz-model');
+    expect((await adapter().complete({ ...chatRequest, model: 'zz-model' })).usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40 });
+  });
+
+  it('OpenAIResponsesAPIAdapter: response.incomplete carries the count too', async () => {
+    stubFetchWithSseLines([
+      '{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_r","role":"assistant","status":"incomplete","content":[{"type":"output_text","text":"ok"}]}}',
+      '{"type":"response.incomplete","response":{"id":"resp_r","model":"gpt-5.6-sol","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":100,"output_tokens":60,"total_tokens":160,"output_tokens_details":{"reasoning_tokens":40}}}}',
+    ]);
+    const streamed = await new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test' }).stream({ model: 'gpt-5.6-sol', messages: [], maxTokens: 10 }, { onChunk: () => {} } as any);
+    expect(streamed.usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40 });
+  });
+
+  it('a reported zero is zero, an absent count stays absent, and a non-number is no count, on every path', async () => {
+    const compatible = () => new OpenAICompatibleAdapter({ baseURL: 'http://localhost:9/v1', apiKey: 'zz-key' });
+    const chatOf = (details: unknown) => ({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 160, ...(details === undefined ? {} : { completion_tokens_details: details }) });
+    const chatStream = (usage: unknown) => stubFetchWithSseLines(['{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}', JSON.stringify({ choices: [], usage }), '[DONE]']);
+    const paths: Array<[string, (details: unknown) => Promise<{ usage: Record<string, unknown> }>]> = [
+      ['OpenAI stream', async (d) => { chatStream(chatOf(d)); return new OpenAIAdapter({ apiKey: 'sk-test' }).stream(chatRequest, { onChunk: () => {} } as any); }],
+      ['compatible whole', async (d) => { stubChat(chatOf(d), 'zz-model'); return compatible().complete({ ...chatRequest, model: 'zz-model' }); }],
+      ['compatible stream', async (d) => { chatStream(chatOf(d)); return compatible().stream({ ...chatRequest, model: 'zz-model' }, { onChunk: () => {} } as any); }],
+      ['OpenRouter whole', async (d) => { stubChat(chatOf(d), 'openai/gpt-5.6-sol'); return new OpenRouterAdapter({ apiKey: 'or-test' }).complete({ ...chatRequest, model: 'openai/gpt-5.6-sol' }); }],
+      ['Responses whole', async (d) => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+          id: 'resp_r', model: 'gpt-5.6-sol', status: 'completed',
+          output: [{ type: 'message', id: 'msg_r', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ok' }] }],
+          usage: { input_tokens: 100, output_tokens: 60, total_tokens: 160, ...(d === undefined ? {} : { output_tokens_details: d }) },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+        return new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test' }).complete({ model: 'gpt-5.6-sol', messages: [], maxTokens: 10 });
+      }],
+    ];
+    for (const [name, run] of paths) {
+      expect((await run({ reasoning_tokens: 0 })).usage.thinkingTokens, `${name}: zero`).toBe(0);
+      expect('thinkingTokens' in (await run(undefined)).usage, `${name}: absent`).toBe(false);
+      expect('thinkingTokens' in (await run({ reasoning_tokens: '40' })).usage, `${name}: a string`).toBe(false);
+    }
   });
 });
