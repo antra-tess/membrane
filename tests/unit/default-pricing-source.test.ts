@@ -315,7 +315,11 @@ describe('the built-in pricing table against the source snapshot', () => {
       if (!model) return `${k.sourceId}: gone from the source (listed under row ${k.row}: ${k.why}) — delete the entry`;
       const id = tableIdFor(model.id)!;
       const row = rowOf(getDefaultPricing(id, AT), id);
-      if (!row) return `${k.sourceId}: no row prices it now — it belongs in KNOWN_UNPRICED, not here`;
+      if (!row) {
+        return PRICING_TABLE.some((r) => r.pricing === null && prefixNames(r.prefix, id))
+          ? `${k.sourceId}: a null row covers it now, so it is neither priced nor unpriced — delete the entry`
+          : `${k.sourceId}: no row prices it now — it belongs in KNOWN_UNPRICED, not here`;
+      }
       if (row.prefix === id) return `${k.sourceId}: has its own row now — delete the entry`;
       const s = pricingFromSource(model), t = effective(row.prefix);
       return `${k.sourceId}: row ${row.prefix} prices it at its base rates now (input ${show(t.inputPerMillion)} vs ${show(s.inputPerMillion)}, output ${show(t.outputPerMillion)} vs ${show(s.outputPerMillion)}; listed as ${show(k.table[0])}/${show(k.table[1])} vs ${show(k.source[0])}/${show(k.source[1])}) — delete the entry`;
@@ -355,7 +359,8 @@ describe('reading the source', () => {
   it('perMillion reads a per-token string as dollars per million and nothing else as a rate', () => {
     expect(perMillion('0.0000004')).toBeCloseTo(0.4, 12);
     expect(perMillion('0')).toBe(0);
-    for (const bad of [undefined, null, '', '  ', 'free', '-0.000001', 'NaN', 'Infinity', 4e-7]) expect(perMillion(bad), String(bad)).toBeUndefined();
+    for (const bad of [undefined, null, '', '  ', 'free', '-0.000001', 'NaN', 'Infinity', 4e-7, '0x10', '-1e-999', '1e308', '+1', '1_0']) expect(perMillion(bad), String(bad)).toBeUndefined();
+    expect(perMillion('4e-7')).toBeCloseTo(0.4, 12);
   });
 
   it('a missing OpenAI write rate reads as the prompt rate, at the base and at the tier; another provider\'s stays absent', () => {
@@ -391,6 +396,27 @@ describe('reading the source', () => {
       { field: 'cacheReadPerMillion', table: undefined, source: 0.1 },
     ]);
     expect(sameRate(0.0833, 1 / 12)).toBe(false);
+  });
+
+  it('comparePricing reads the 1-hour write rate where the source reports one, against what the table charges, and leaves it out where it doesn\'t', () => {
+    const base = { inputPerMillion: 1, outputPerMillion: 10, currency: 'USD' } as const;
+    const shortOnly: TablePricing = { ...base, cacheWritePerMillion: 1.25 };
+    // The source reports no 1-hour rate (OpenRouter, most models): nothing to compare, no difference either way.
+    expect(comparePricing(shortOnly, { inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 1.25, furtherTiers: 0 })).toEqual([]);
+    // The source reports one: the table charges 1-hour writes at its short rate, so that is compared.
+    expect(comparePricing(shortOnly, { inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 1.25, cacheWrite1hPerMillion: 2, furtherTiers: 0 }))
+      .toEqual([{ field: 'cacheWrite1hPerMillion', table: 1.25, source: 2 }]);
+    expect(comparePricing({ ...base, cacheWritePerMillion: 1.25, cacheWrite1hPerMillion: 2 }, { inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 1.25, cacheWrite1hPerMillion: 2, furtherTiers: 0 })).toEqual([]);
+    // A 1-hour rate with no short rate prices no write (calculateCost), so the table's side is nothing.
+    expect(comparePricing({ ...base, cacheWrite1hPerMillion: 2 }, { inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 1.25, cacheWrite1hPerMillion: 2, furtherTiers: 0 })).toEqual([
+      { field: 'cacheWritePerMillion', table: undefined, source: 1.25 },
+      { field: 'cacheWrite1hPerMillion', table: undefined, source: 2 },
+    ]);
+    // The tier the same way: the source tier's 1-hour rate, where it reports one, against the tier's charged rate.
+    const tiered: TablePricing = { ...shortOnly, longPrompt: { overTokens: 200_000, cacheWritePerMillion: 2.5 } };
+    expect(comparePricing(tiered, { inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 1.25, longPrompt: { overTokens: 200_000, inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 2.5 }, furtherTiers: 0 })).toEqual([]);
+    expect(comparePricing(tiered, { inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 1.25, longPrompt: { overTokens: 200_000, inputPerMillion: 1, outputPerMillion: 10, cacheWritePerMillion: 2.5, cacheWrite1hPerMillion: 5 }, furtherTiers: 0 }))
+      .toEqual([{ field: 'longPrompt.cacheWrite1hPerMillion', table: 2.5, source: 5 }]);
   });
 
   it('prefixNames picks, for every source id and the boundary cases, the row whose rates getDefaultPricing returns', () => {

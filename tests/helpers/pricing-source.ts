@@ -126,11 +126,25 @@ export function bareSourceId(sourceId: string): string {
  *  for anything that isn't a string holding a finite, non-negative number:
  *  an absent field, `null`, a blank, a word, a negative. */
 export function perMillion(rate: unknown): number | undefined {
-  if (typeof rate !== 'string' || rate.trim() === '') return undefined;
+  if (typeof rate !== 'string') return undefined;
+  // A decimal, as the source writes a rate: Number() would also take hex and
+  // a negative underflow to -0, which no price is.
+  if (!/^\s*(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(rate)) return undefined;
   const n = Number(rate);
-  if (!Number.isFinite(n) || n < 0) return undefined;
+  if (!Number.isFinite(n)) return undefined;
   const perMillion = n * 1_000_000;
   return Number.isFinite(perMillion) ? perMillion : undefined;
+}
+
+/**
+ * The 1-hour write rate a row or a source reading charges: its own where it
+ * has one, its short rate where it doesn't (cacheWriteCost), and none where
+ * it has no short rate, since calculateCost prices no write then, whatever
+ * a 1-hour rate alone says. Compared only where the source reports a
+ * 1-hour rate (comparePricing).
+ */
+export function charged1h(rates: { cacheWritePerMillion?: number; cacheWrite1hPerMillion?: number }): number | undefined {
+  return rates.cacheWritePerMillion === undefined ? undefined : rates.cacheWrite1hPerMillion ?? rates.cacheWritePerMillion;
 }
 
 export const RATE_FIELDS = ['inputPerMillion', 'outputPerMillion', 'cacheReadPerMillion', 'cacheWritePerMillion', 'cacheWrite1hPerMillion'] as const;
@@ -203,25 +217,37 @@ export function effectiveTier(table: TablePricing): LongTier | undefined {
     const v = t[field] ?? table[field];
     if (v !== undefined) out[field] = v;
   }
-  if (out.cacheWrite1hPerMillion === undefined && out.cacheWritePerMillion !== undefined) out.cacheWrite1hPerMillion = out.cacheWritePerMillion;
+  const oneHour = charged1h(out);
+  if (oneHour === undefined) delete out.cacheWrite1hPerMillion;
+  else out.cacheWrite1hPerMillion = oneHour;
   return out;
 }
 
 /** Every field on which a table row and the source's reading of the same model differ. */
 export function comparePricing(table: TablePricing, source: SourcePricing): PricingDifference[] {
   const out: PricingDifference[] = [];
-  for (const field of RATE_FIELDS) {
-    // A row without a 1-hour rate charges 1-hour writes at its short rate (cacheWriteCost), so that is what is compared.
-    const charged = field === 'cacheWrite1hPerMillion' ? table[field] ?? table.cacheWritePerMillion : table[field];
-    if (!sameRate(charged, source[field])) out.push({ field, table: charged, source: source[field] });
-  }
+  // The 1-hour rate is compared where the source reports one, against what
+  // the table charges for a 1-hour write (charged1h: its own rate, else its
+  // short rate, else nothing). Where the source reports none, as OpenRouter
+  // does for most models, there is nothing to compare it with, and the field
+  // is left out rather than read as a difference on either side.
+  const compare = (prefix: string, a: { cacheWritePerMillion?: number; cacheWrite1hPerMillion?: number } | undefined, b: { cacheWritePerMillion?: number; cacheWrite1hPerMillion?: number } | undefined) => {
+    for (const field of RATE_FIELDS) {
+      if (field === 'cacheWrite1hPerMillion') {
+        if (b?.cacheWrite1hPerMillion === undefined) continue;
+        const charged = a === undefined ? undefined : charged1h(a);
+        if (!sameRate(charged, b.cacheWrite1hPerMillion)) out.push({ field: `${prefix}${field}`, table: charged, source: b.cacheWrite1hPerMillion });
+      } else if (!sameRate(a?.[field], b?.[field])) {
+        out.push({ field: `${prefix}${field}`, table: a?.[field], source: b?.[field] });
+      }
+    }
+  };
+  compare('', table, source);
   const t = effectiveTier(table), s = source.longPrompt;
   if (!t && !s) return out;
   // A token threshold is an integer: equal or not.
   if (t?.overTokens !== s?.overTokens) out.push({ field: 'longPrompt.overTokens', table: t?.overTokens, source: s?.overTokens });
-  for (const field of RATE_FIELDS) {
-    if (!sameRate(t?.[field], s?.[field])) out.push({ field: `longPrompt.${field}`, table: t?.[field], source: s?.[field] });
-  }
+  compare('longPrompt.', t, s);
   return out;
 }
 

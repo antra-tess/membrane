@@ -86,8 +86,9 @@ function trimPricing(id, pricing) {
   return out;
 }
 
-const readAt = fromStdin ? new Date(Date.parse(readAtArg)).toISOString() : new Date().toISOString();
 const list = await readList();
+// The instant the rates are the source's: when the list arrived, not when it was asked for.
+const readAt = fromStdin ? new Date(Date.parse(readAtArg)).toISOString() : new Date().toISOString();
 if (!Array.isArray(list?.data)) fail(1, `the response has no model list (${JSON.stringify(list).slice(0, 200)}); the snapshot is left as it was`);
 for (const [i, m] of list.data.entries()) if (typeof m?.id !== 'string') fail(1, `data[${i}] has no string id (${JSON.stringify(m).slice(0, 80)}); the snapshot is left as it was`);
 const models = list.data
