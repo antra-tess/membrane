@@ -39,7 +39,8 @@ const snapshot: SourceSnapshot = JSON.parse(
 const AT = Date.parse(snapshot.readAt);
 
 /** Rows the source has no model for, by name: a new one fails, as does one that turns up. */
-const KNOWN_MISSING = ['claude-mythos-5-2', 'claude-mythos-5-1', 'claude-mythos-5', 'claude-opus-4', 'claude-sonnet-4', 'claude-3-5-haiku', 'claude-3-5-sonnet'];
+// gpt-6-astra-law and gpt-5.6-cyber: rows #266 took from OpenAI's pricing page; the source lists neither.
+const KNOWN_MISSING = ['claude-mythos-5-2', 'claude-mythos-5-1', 'claude-mythos-5', 'claude-opus-4', 'claude-sonnet-4', 'claude-3-5-haiku', 'claude-3-5-sonnet', 'gpt-6-astra-law', 'gpt-5.6-cyber'];
 
 interface Gap { prefix: string; field: string; table: number | undefined; source: number | undefined; why: string }
 const gap = (prefix: string, field: string, table: number | undefined, source: number | undefined, why: string): Gap => ({ prefix, field, table, source, why });
@@ -58,52 +59,36 @@ const KNOWN_GAPS: Gap[] = [
   gap('claude-haiku-5-5', 'longPrompt.cacheReadPerMillion', undefined, 0.05, '#264 adds the long-prompt tier'),
   gap('claude-haiku-5-5', 'longPrompt.cacheWritePerMillion', undefined, 0.625, '#264 adds the long-prompt tier'),
   gap('claude-haiku-5-5', 'longPrompt.cacheWrite1hPerMillion', undefined, 1, '#264 adds the long-prompt tier'),
-  gap('gpt-6-astra', 'cacheWritePerMillion', undefined, 12.5, '#266 adds the OpenAI cache-write rate: 1.25x input, the page\'s 30-minute rate'),
   gap('gpt-6-astra', 'longPrompt.overTokens', undefined, 272000, '#264 adds the long-prompt tier'),
   gap('gpt-6-astra', 'longPrompt.inputPerMillion', undefined, 20, '#264 adds the long-prompt tier'),
   gap('gpt-6-astra', 'longPrompt.outputPerMillion', undefined, 75, '#264 adds the long-prompt tier'),
   gap('gpt-6-astra', 'longPrompt.cacheReadPerMillion', undefined, 2, '#264 adds the long-prompt tier'),
   gap('gpt-6-astra', 'longPrompt.cacheWritePerMillion', undefined, 25, '#264 adds the long-prompt tier; its write rate is the tier\'s input rate (OpenAI doubles writes above 272K too), which neither #264\'s tier nor #266\'s base write carries yet — after both land this entry moves to table = the base write and stays listed until a PR adds the tier\'s own'),
-  gap('gpt-5.6-sol', 'cacheWritePerMillion', undefined, 5, '#266 adds the OpenAI cache-write rate: 1.25x input, the page\'s 30-minute rate'),
   gap('gpt-5.6-sol', 'longPrompt.overTokens', undefined, 272000, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-sol', 'longPrompt.inputPerMillion', undefined, 8, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-sol', 'longPrompt.outputPerMillion', undefined, 30, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-sol', 'longPrompt.cacheReadPerMillion', undefined, 0.8, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-sol', 'longPrompt.cacheWritePerMillion', undefined, 10, '#264 adds the long-prompt tier; its write rate is the tier\'s input rate (OpenAI doubles writes above 272K too), which neither #264\'s tier nor #266\'s base write carries yet — after both land this entry moves to table = the base write and stays listed until a PR adds the tier\'s own'),
-  gap('gpt-5.6-terra', 'cacheWritePerMillion', undefined, 2.5, '#266 adds the OpenAI cache-write rate: 1.25x input, the page\'s 30-minute rate'),
   gap('gpt-5.6-terra', 'longPrompt.overTokens', undefined, 272000, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-terra', 'longPrompt.inputPerMillion', undefined, 4, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-terra', 'longPrompt.outputPerMillion', undefined, 18, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-terra', 'longPrompt.cacheReadPerMillion', undefined, 0.4, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-terra', 'longPrompt.cacheWritePerMillion', undefined, 5, '#264 adds the long-prompt tier; its write rate is the tier\'s input rate (OpenAI doubles writes above 272K too), which neither #264\'s tier nor #266\'s base write carries yet — after both land this entry moves to table = the base write and stays listed until a PR adds the tier\'s own'),
-  gap('gpt-5.6-luna', 'cacheWritePerMillion', undefined, 0.25, '#266 adds the OpenAI cache-write rate: 1.25x input, the page\'s 30-minute rate'),
   gap('gpt-5.6-luna', 'longPrompt.overTokens', undefined, 272000, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-luna', 'longPrompt.inputPerMillion', undefined, 0.4, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-luna', 'longPrompt.outputPerMillion', undefined, 1.8, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-luna', 'longPrompt.cacheReadPerMillion', undefined, 0.04, '#264 adds the long-prompt tier'),
   gap('gpt-5.6-luna', 'longPrompt.cacheWritePerMillion', undefined, 0.5, '#264 adds the long-prompt tier; its write rate is the tier\'s input rate (OpenAI doubles writes above 272K too), which neither #264\'s tier nor #266\'s base write carries yet — after both land this entry moves to table = the base write and stays listed until a PR adds the tier\'s own'),
-  gap('gpt-5.5', 'cacheWritePerMillion', undefined, 5, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
   gap('gpt-5.5', 'longPrompt.overTokens', undefined, 272000, '#264 adds the long-prompt tier'),
   gap('gpt-5.5', 'longPrompt.inputPerMillion', undefined, 10, '#264 adds the long-prompt tier'),
   gap('gpt-5.5', 'longPrompt.outputPerMillion', undefined, 45, '#264 adds the long-prompt tier'),
   gap('gpt-5.5', 'longPrompt.cacheReadPerMillion', undefined, 1, '#264 adds the long-prompt tier'),
   gap('gpt-5.5', 'longPrompt.cacheWritePerMillion', undefined, 10, '#264 adds the long-prompt tier; its write rate is the tier\'s input rate (OpenAI doubles writes above 272K too), which neither #264\'s tier nor #266\'s base write carries yet — after both land this entry moves to table = the base write and stays listed until a PR adds the tier\'s own'),
-  gap('gpt-5.4-mini', 'cacheWritePerMillion', undefined, 0.75, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-5.4-nano', 'cacheWritePerMillion', undefined, 0.2, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-5.4', 'cacheWritePerMillion', undefined, 2.5, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
   gap('gpt-5.4', 'longPrompt.overTokens', undefined, 272000, '#264 adds the long-prompt tier'),
   gap('gpt-5.4', 'longPrompt.inputPerMillion', undefined, 5, '#264 adds the long-prompt tier'),
   gap('gpt-5.4', 'longPrompt.outputPerMillion', undefined, 22.5, '#264 adds the long-prompt tier'),
   gap('gpt-5.4', 'longPrompt.cacheReadPerMillion', undefined, 0.5, '#264 adds the long-prompt tier'),
   gap('gpt-5.4', 'longPrompt.cacheWritePerMillion', undefined, 5, '#264 adds the long-prompt tier; its write rate is the tier\'s input rate (OpenAI doubles writes above 272K too), which neither #264\'s tier nor #266\'s base write carries yet — after both land this entry moves to table = the base write and stays listed until a PR adds the tier\'s own'),
-  gap('gpt-5.2', 'cacheWritePerMillion', undefined, 1.75, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-5.1', 'cacheWritePerMillion', undefined, 1.25, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-5-mini', 'cacheWritePerMillion', undefined, 0.25, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-5-nano', 'cacheWritePerMillion', undefined, 0.05, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-5', 'cacheWritePerMillion', undefined, 1.25, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-4o-mini', 'cacheWritePerMillion', undefined, 0.15, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-4o-2024-05-13', 'cacheWritePerMillion', undefined, 5, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
-  gap('gpt-4o', 'cacheWritePerMillion', undefined, 2.5, '#266 adds the OpenAI cache-write rate: the input rate, since OpenAI\'s page lists no write price for this model and bills a write as input'),
   gap('gemini-4-argon', 'cacheWritePerMillion', undefined, 0.1875, 'the source lists a write rate the page doesn\'t explain: Google says gemini-4-argon has implicit caching only and no explicit cache to store, so the table is right to carry none; the figure\'s origin is the source\'s to answer'),
   gap('gemini-3.8-flash', 'inputPerMillion', 0.75, 0.825, 'source error: Google\'s page gives $0.75 / $3.75 / $0.075 for 3.8 Flash through 2026-12-31 (read 2026-11-20 and 2026-11-22), as the table has; the source is 10% above'),
   gap('gemini-3.8-flash', 'outputPerMillion', 3.75, 4.125, 'source error: Google\'s page gives $0.75 / $3.75 / $0.075 for 3.8 Flash through 2026-12-31 (read 2026-11-20 and 2026-11-22), as the table has; the source is 10% above'),
@@ -132,6 +117,12 @@ const KNOWN_GAPS: Gap[] = [
   gap('gemini-2.5-pro', 'longPrompt.cacheWritePerMillion', undefined, 0.375, '#264 adds the long-prompt tier; the tier\'s write is Google\'s cache storage, as the base\'s (see that entry)'),
   gap('gemini-2.5-flash-lite', 'cacheWritePerMillion', undefined, 0.0833333333333, 'Google\'s per-hour cache-storage charge for five minutes (the page\'s $/MTok/h / 12), which the table\'s header excludes by design'),
   gap('gemini-2.5-flash', 'cacheWritePerMillion', undefined, 0.0833333333333, 'Google\'s per-hour cache-storage charge for five minutes (the page\'s $/MTok/h / 12), which the table\'s header excludes by design'),
+  gap('gpt-6.1-sol', 'cacheWritePerMillion', undefined, 2.5, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
+  gap('gpt-6.1-sol', 'longPrompt.overTokens', undefined, 272_000, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
+  gap('gpt-6.1-sol', 'longPrompt.inputPerMillion', undefined, 4, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
+  gap('gpt-6.1-sol', 'longPrompt.outputPerMillion', undefined, 15, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
+  gap('gpt-6.1-sol', 'longPrompt.cacheReadPerMillion', undefined, 0.2, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
+  gap('gpt-6.1-sol', 'longPrompt.cacheWritePerMillion', undefined, 5, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
 ];
 
 interface Sibling { sourceId: string; row: string; table: [number | undefined, number | undefined]; source: [number | undefined, number | undefined]; why: string }
@@ -159,7 +150,7 @@ const KNOWN_SIBLINGS: Sibling[] = [
 const KNOWN_UNPRICED: string[] = [
   // #249: the current GPT-6.x and Gemini 4 families, and OpenAI's -pro siblings of them.
   'gpt-6-sol', 'gpt-6-sol-pro', 'gpt-6-luna', 'gpt-6-luna-pro',
-  'gpt-6.1-sol', 'gpt-6.1-sol-pro', 'gpt-6.1-terra', 'gpt-6.1-terra-pro',
+  'gpt-6.1-terra', 'gpt-6.1-terra-pro',
   'gpt-6.2-astra', 'gpt-6.2-astra-pro', 'gpt-6.2-sol', 'gpt-6.2-sol-pro',
   'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon',
   // Image and audio models, priced by the image or the second: the table says so with a pricing: null row for
