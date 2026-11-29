@@ -109,8 +109,10 @@ interface OpenAIResponse {
  * total_tokens = prompt + completion. xAI's keeps them outside: total_tokens
  * = prompt + completion + reasoning (its docs' example: 663 + 50 + 124 =
  * 837). The total tells the two apart, so either endpoint's output is whole
- * and thinkingTokens is inside it, as the field means. A total that is
- * missing, or fits neither sum, is read as OpenAI's shape, as before.
+ * and thinkingTokens is inside it, as the field means. A reasoning count
+ * larger than the completion cannot be inside it either, so it is outside
+ * whatever the total says. Otherwise a total that is missing, or fits
+ * neither sum, is read as OpenAI's shape, as before.
  */
 export function outputOf(usage: OpenAIResponse['usage']): { outputTokens: number; thinkingTokens?: number } {
   const completion = usage?.completion_tokens ?? 0;
@@ -118,8 +120,9 @@ export function outputOf(usage: OpenAIResponse['usage']): { outputTokens: number
   if (typeof reasoning !== 'number') return { outputTokens: completion };
   const prompt = usage?.prompt_tokens;
   const total = usage?.total_tokens;
-  const outside = typeof prompt === 'number' && typeof total === 'number' && reasoning > 0
-    && total === prompt + completion + reasoning;
+  const outside = reasoning > completion
+    || (typeof prompt === 'number' && typeof total === 'number' && reasoning > 0
+      && total === prompt + completion + reasoning);
   return { outputTokens: outside ? completion + reasoning : completion, thinkingTokens: reasoning };
 }
 

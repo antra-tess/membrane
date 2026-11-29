@@ -917,6 +917,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             output_tokens: outputTokens,
             cache_creation_input_tokens: cacheCreationTokens,
             cache_read_input_tokens: cacheReadTokens,
+            ...(thinkingTokens !== undefined ? { output_tokens_details: { thinking_tokens: thinkingTokens } } : {}),
             ...(hasCacheCreationBreakdown ? {
               cache_creation: {
                 ephemeral_5m_input_tokens: cacheCreation5mTokens ?? 0,

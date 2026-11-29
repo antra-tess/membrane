@@ -12,6 +12,7 @@ import { OpenAIResponsesAPIAdapter } from '../../src/providers/openai-responses-
 import { OpenAICompatibleAdapter } from '../../src/providers/openai-compatible.js';
 import { OpenRouterAdapter } from '../../src/providers/openrouter.js';
 import { stubFetchWithSseLines } from '../helpers/sse-fixtures.js';
+import { Membrane } from '../../src/membrane.js';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -154,10 +155,19 @@ describe('reasoning tokens reach thinkingTokens, inside outputTokens as the API 
     const chatOf = (details: unknown) => ({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 160, ...(details === undefined ? {} : { completion_tokens_details: details }) });
     const chatStream = (usage: unknown) => stubFetchWithSseLines(['{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}', JSON.stringify({ choices: [], usage }), '[DONE]']);
     const paths: Array<[string, (details: unknown) => Promise<{ usage: Record<string, unknown> }>]> = [
+      ['OpenAI whole', async (d) => { stubChat(chatOf(d), 'gpt-5.6-sol'); return new OpenAIAdapter({ apiKey: 'sk-test' }).complete(chatRequest); }],
       ['OpenAI stream', async (d) => { chatStream(chatOf(d)); return new OpenAIAdapter({ apiKey: 'sk-test' }).stream(chatRequest, { onChunk: () => {} } as any); }],
       ['compatible whole', async (d) => { stubChat(chatOf(d), 'zz-model'); return compatible().complete({ ...chatRequest, model: 'zz-model' }); }],
       ['compatible stream', async (d) => { chatStream(chatOf(d)); return compatible().stream({ ...chatRequest, model: 'zz-model' }, { onChunk: () => {} } as any); }],
       ['OpenRouter whole', async (d) => { stubChat(chatOf(d), 'openai/gpt-5.6-sol'); return new OpenRouterAdapter({ apiKey: 'or-test' }).complete({ ...chatRequest, model: 'openai/gpt-5.6-sol' }); }],
+      ['OpenRouter stream', async (d) => { chatStream(chatOf(d)); return new OpenRouterAdapter({ apiKey: 'or-test' }).stream({ ...chatRequest, model: 'openai/gpt-5.6-sol' }, { onChunk: () => {} } as any); }],
+      ['Responses stream', async (d) => {
+        stubFetchWithSseLines([
+          '{"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":"msg_r","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}}',
+          JSON.stringify({ type: 'response.completed', response: { id: 'resp_r', model: 'gpt-5.6-sol', status: 'completed', output: [], usage: { input_tokens: 100, output_tokens: 60, total_tokens: 160, ...(d === undefined ? {} : { output_tokens_details: d }) } } }),
+        ]);
+        return new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test' }).stream({ model: 'gpt-5.6-sol', messages: [], maxTokens: 10 }, { onChunk: () => {} } as any);
+      }],
       ['Responses whole', async (d) => {
         vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
           id: 'resp_r', model: 'gpt-5.6-sol', status: 'completed',
@@ -167,10 +177,41 @@ describe('reasoning tokens reach thinkingTokens, inside outputTokens as the API 
         return new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test' }).complete({ model: 'gpt-5.6-sol', messages: [], maxTokens: 10 });
       }],
     ];
+    expect(paths.map(([name]) => name)).toHaveLength(8);
     for (const [name, run] of paths) {
       expect((await run({ reasoning_tokens: 0 })).usage.thinkingTokens, `${name}: zero`).toBe(0);
       expect('thinkingTokens' in (await run(undefined)).usage, `${name}: absent`).toBe(false);
       expect('thinkingTokens' in (await run({ reasoning_tokens: '40' })).usage, `${name}: a string`).toBe(false);
     }
+  });
+});
+
+describe('the xAI shape without a total, and the field when no count was reported', () => {
+  const compatible = () => new OpenAICompatibleAdapter({ baseURL: 'http://localhost:9/v1', apiKey: 'zz-key' });
+  const request = { ...chatRequest, model: 'zz-model' };
+
+  it('a reasoning count larger than the completion cannot be inside it: folded, whole and stream, with no total', async () => {
+    const usage = { prompt_tokens: 663, completion_tokens: 50, completion_tokens_details: { reasoning_tokens: 124 } };
+    stubChat(usage, 'zz-model');
+    expect((await compatible().complete(request)).usage).toEqual({ inputTokens: 663, outputTokens: 174, thinkingTokens: 124 });
+    stubFetchWithSseLines(['{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}', JSON.stringify({ choices: [], usage }), '[DONE]']);
+    expect((await compatible().stream(request, { onChunk: () => {} } as any)).usage).toEqual({ inputTokens: 663, outputTokens: 174, thinkingTokens: 124 });
+  });
+
+  it('a total that fits neither sum, with the reasoning inside the completion, stays OpenAI\'s shape', async () => {
+    stubChat({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 999, completion_tokens_details: { reasoning_tokens: 40 } }, 'zz-model');
+    expect((await compatible().complete(request)).usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40 });
+  });
+
+  it('Membrane.complete(): no reported count, no thinkingTokens property, in usage and in details.usage', async () => {
+    stubChat({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 160 }, 'zz-model');
+    const normalized = { config: { model: 'zz-model', maxTokens: 10 }, messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] } as any;
+    const response = await new Membrane(compatible()).complete(normalized);
+    expect('thinkingTokens' in response.usage).toBe(false);
+    expect('thinkingTokens' in response.details.usage).toBe(false);
+    stubChat(chatUsage, 'zz-model');
+    const reported = await new Membrane(compatible()).complete(normalized);
+    expect(reported.usage.thinkingTokens).toBe(40);
+    expect(reported.details.usage.thinkingTokens).toBe(40);
   });
 });
