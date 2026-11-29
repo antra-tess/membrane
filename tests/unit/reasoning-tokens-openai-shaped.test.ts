@@ -198,6 +198,26 @@ describe('the xAI shape without a total, and the field when no count was reporte
     expect((await compatible().stream(request, { onChunk: () => {} } as any)).usage).toEqual({ inputTokens: 663, outputTokens: 174, thinkingTokens: 124 });
   });
 
+  it('a total of prompt + completion + reasoning folds, even where the reasoning is smaller than the completion', async () => {
+    const usage = { prompt_tokens: 100, completion_tokens: 60, total_tokens: 200, completion_tokens_details: { reasoning_tokens: 40 } };
+    stubChat(usage, 'zz-model');
+    expect((await compatible().complete(request)).usage).toEqual({ inputTokens: 100, outputTokens: 100, thinkingTokens: 40 });
+    stubFetchWithSseLines(['{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}', JSON.stringify({ choices: [], usage }), '[DONE]']);
+    expect((await compatible().stream(request, { onChunk: () => {} } as any)).usage).toEqual({ inputTokens: 100, outputTokens: 100, thinkingTokens: 40 });
+  });
+
+  it('Membrane.complete(): a null thinkingTokens from an adapter is no count, so no property', async () => {
+    const adapter = {
+      name: 'zz-null', usageCacheConvention: 'cache-inclusive',
+      complete: async () => ({ content: [{ type: 'text', text: 'ok' }], stopReason: 'end_turn', model: 'zz-model', usage: { inputTokens: 100, outputTokens: 60, thinkingTokens: null } }),
+      stream: async () => { throw new Error('not streamed'); },
+    } as any;
+    const normalized = { config: { model: 'zz-model', maxTokens: 10 }, messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] } as any;
+    const response = await new Membrane(adapter).complete(normalized);
+    expect('thinkingTokens' in response.usage).toBe(false);
+    expect('thinkingTokens' in response.details.usage).toBe(false);
+  });
+
   it('a total that fits neither sum, with the reasoning inside the completion, stays OpenAI\'s shape', async () => {
     stubChat({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 999, completion_tokens_details: { reasoning_tokens: 40 } }, 'zz-model');
     expect((await compatible().complete(request)).usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40 });

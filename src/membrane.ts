@@ -2446,7 +2446,7 @@ export class Membrane {
       ...(providerResponse.usage.cacheCreation1hTokens != null
         ? { cacheCreation1hTokens: providerResponse.usage.cacheCreation1hTokens } : {}),
       cacheReadTokens: providerResponse.usage.cacheReadTokens,
-      ...(providerResponse.usage.thinkingTokens !== undefined ? { thinkingTokens: providerResponse.usage.thinkingTokens } : {}),
+      ...(typeof providerResponse.usage.thinkingTokens === 'number' ? { thinkingTokens: providerResponse.usage.thinkingTokens } : {}),
       estimatedCost: this.estimateCost(providerResponse.usage, request.config.model, providerResponse.model),
     };
 

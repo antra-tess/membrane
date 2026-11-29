@@ -150,4 +150,13 @@ describe('streamYielding() refusal retries report discarded spend', () => {
     expect(adapter.calls).toBe(3);
     expect(response.details.usage.discardedAttempts).toMatchObject({ attempts: 2, inputTokens: 1400, outputTokens: 140, thinkingTokens: 40 });
   });
+
+  it('two refused streamed attempts that both report a thinking count sum them', async () => {
+    const adapter = new BilledRefusingAdapter(2, [{ inputTokens: 700, outputTokens: 70, thinkingTokens: 40 }, { inputTokens: 700, outputTokens: 70, thinkingTokens: 30 }]);
+    const events = await collect(new Membrane(adapter).streamYielding(createRequest(), { refusalRetries: 2 }));
+    const complete = events.find((e) => e.type === 'complete');
+    const response = (complete as { response: import('../../src/types/index.js').NormalizedResponse }).response;
+    expect(adapter.calls).toBe(3);
+    expect(response.details.usage.discardedAttempts).toMatchObject({ attempts: 2, inputTokens: 1400, outputTokens: 140, thinkingTokens: 70 });
+  });
 });

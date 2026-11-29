@@ -159,7 +159,9 @@ describe('AnthropicAdapter reads the thinking count (usage.output_tokens_details
     const reported = await streamed({ output_tokens: 60, output_tokens_details: { thinking_tokens: 40 } });
     expect(reported.usage).toMatchObject({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40 });
     expect((reported.raw as { usage: { output_tokens_details?: unknown } }).usage.output_tokens_details).toEqual({ thinking_tokens: 40 });
-    expect((await streamed({ output_tokens: 60, output_tokens_details: { thinking_tokens: 0 } })).usage.thinkingTokens).toBe(0);
+    const zero = await streamed({ output_tokens: 60, output_tokens_details: { thinking_tokens: 0 } });
+    expect(zero.usage.thinkingTokens).toBe(0);
+    expect((zero.raw as { usage: { output_tokens_details?: unknown } }).usage.output_tokens_details).toEqual({ thinking_tokens: 0 });
     const absent = await streamed({ output_tokens: 60 });
     expect('thinkingTokens' in absent.usage).toBe(false);
     expect('output_tokens_details' in (absent.raw as { usage: object }).usage).toBe(false);
