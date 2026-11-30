@@ -109,7 +109,14 @@ interface OpenRouterResponse {
     prompt_tokens_details?: {
       cached_tokens?: number;
     };
+    /** What OpenRouter charged for the call, in credits (USD), on every response and on the stream's terminal usage chunk. */
+    cost?: number;
   };
+}
+
+/** OpenRouter's own figure for the call, where it is a finite number; anything else is no figure. */
+function reportedCostOf(cost: unknown): { reportedCost?: number } {
+  return typeof cost === 'number' && Number.isFinite(cost) ? { reportedCost: cost } : {};
 }
 
 export interface OpenRouterAdapterConfig {
@@ -619,6 +626,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
         ...cacheCreation1h(response.usage?.cache_creation),
         cacheReadTokens: cacheReadTokens ?? undefined,
         cacheConvention,
+        ...reportedCostOf(response.usage?.cost),
       },
       ...unreportedUsage(response.usage?.prompt_tokens, response.usage?.completion_tokens),
       model: response.model ?? requestedModel,
@@ -652,6 +660,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
         ...cacheCreation1h(streamUsage?.cache_creation),
         cacheReadTokens: cacheReadTokens ?? undefined,
         cacheConvention,
+        ...reportedCostOf(streamUsage?.cost),
       },
       ...unreportedUsage(streamUsage?.prompt_tokens, streamUsage?.completion_tokens),
       model: requestedModel,
