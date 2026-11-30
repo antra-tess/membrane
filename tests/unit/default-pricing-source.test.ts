@@ -25,7 +25,10 @@ import {
  * row, a `pricing: null` row, or is in KNOWN_UNPRICED, asserted for equality,
  * so a model the source carries and the table doesn't fails here rather than
  * in a resident's `estimatedCost`. And the models the prefix rule prices by
- * another model's row at other base rates are listed (KNOWN_SIBLINGS, #269).
+ * another model's row at other rates, in any field, are listed (KNOWN_SIBLINGS,
+ * #269). A row in KNOWN_MISSING has no source model under its own id, so its
+ * figures aren't compared; the models its prefix prices (Opus 4's row and the
+ * source's Opus 4.1) are, as siblings.
  *
  * The check is as current as the snapshot: `node scripts/pricing-source.mjs`
  * refreshes it, by hand, and a provider's change after the last refresh is
@@ -117,33 +120,44 @@ const KNOWN_GAPS: Gap[] = [
   gap('gemini-2.5-pro', 'longPrompt.cacheWritePerMillion', undefined, 0.375, '#264 adds the long-prompt tier; the tier\'s write is Google\'s cache storage, as the base\'s (see that entry)'),
   gap('gemini-2.5-flash-lite', 'cacheWritePerMillion', undefined, 0.0833333333333, 'Google\'s per-hour cache-storage charge for five minutes (the page\'s $/MTok/h / 12), which the table\'s header excludes by design'),
   gap('gemini-2.5-flash', 'cacheWritePerMillion', undefined, 0.0833333333333, 'Google\'s per-hour cache-storage charge for five minutes (the page\'s $/MTok/h / 12), which the table\'s header excludes by design'),
-  gap('gpt-6.1-sol', 'cacheWritePerMillion', undefined, 2.5, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
-  gap('gpt-6.1-sol', 'longPrompt.overTokens', undefined, 272_000, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
-  gap('gpt-6.1-sol', 'longPrompt.inputPerMillion', undefined, 4, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
-  gap('gpt-6.1-sol', 'longPrompt.outputPerMillion', undefined, 15, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
-  gap('gpt-6.1-sol', 'longPrompt.cacheReadPerMillion', undefined, 0.2, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
-  gap('gpt-6.1-sol', 'longPrompt.cacheWritePerMillion', undefined, 5, '#279 gives gpt-6.1-sol its write rate and its 272k tier, from the same page (#251 took the base rates alone)'),
+  gap('gpt-6.1-sol', 'cacheWritePerMillion', undefined, 2.5, '#279 gives gpt-6.1-sol its two write rates; the 272k tier it has no field for, as no OpenAI row has (default-pricing.ts: the table is the standard tier under 272K)'),
+  gap('gpt-6.1-sol', 'longPrompt.overTokens', undefined, 272_000, '#279 gives gpt-6.1-sol its two write rates; the 272k tier it has no field for, as no OpenAI row has (default-pricing.ts: the table is the standard tier under 272K)'),
+  gap('gpt-6.1-sol', 'longPrompt.inputPerMillion', undefined, 4, '#279 gives gpt-6.1-sol its two write rates; the 272k tier it has no field for, as no OpenAI row has (default-pricing.ts: the table is the standard tier under 272K)'),
+  gap('gpt-6.1-sol', 'longPrompt.outputPerMillion', undefined, 15, '#279 gives gpt-6.1-sol its two write rates; the 272k tier it has no field for, as no OpenAI row has (default-pricing.ts: the table is the standard tier under 272K)'),
+  gap('gpt-6.1-sol', 'longPrompt.cacheReadPerMillion', undefined, 0.2, '#279 gives gpt-6.1-sol its two write rates; the 272k tier it has no field for, as no OpenAI row has (default-pricing.ts: the table is the standard tier under 272K)'),
+  gap('gpt-6.1-sol', 'longPrompt.cacheWritePerMillion', undefined, 5, '#279 gives gpt-6.1-sol its two write rates; the 272k tier it has no field for, as no OpenAI row has (default-pricing.ts: the table is the standard tier under 272K)'),
 ];
 
-interface Sibling { sourceId: string; row: string; table: [number | undefined, number | undefined]; source: [number | undefined, number | undefined]; why: string }
+interface Sibling { sourceId: string; row: string; table: [number | undefined, number | undefined]; source: [number | undefined, number | undefined]; fields: string[]; why: string }
 /**
- * Source models the table prices by another model's row at other base rates:
+ * Source models the table prices by another model's row at other rates:
  * the prefix rule finds the longest prefix that names the id, which is right
  * for a dated id (`gpt-5.4-2026-03-05`) and silently wrong for a sibling that
- * shares the prefix at another price. #269's case. Input and output are the
- * two figures compared; a sibling at the same base rates with other cache or
- * tier rates is not what this list is for.
+ * shares the prefix at another price. #269's case. Every field is compared;
+ * `fields` names the ones that differ, and `table`/`source` show the base
+ * rates. A variant the source lists alone (`openai/gpt-5.9-codex:free`, no
+ * bare entry) is a sibling too, under its variant id: a caller asking for the
+ * bare id gets the row's rates, which the variant's are not.
  */
 const KNOWN_SIBLINGS: Sibling[] = [
-{ sourceId: 'openai/gpt-5-image', row: 'gpt-5', table: [1.25, 10], source: [10, 10], why: '#269: no -image row; an image model priced by the image, which the table has no field for; a pricing: null row would stop the fall-through' },
-  { sourceId: 'openai/gpt-5-image-mini', row: 'gpt-5', table: [1.25, 10], source: [2.5, 2], why: '#269: no -image row; as gpt-5-image' },
-  { sourceId: 'openai/gpt-5-pro', row: 'gpt-5', table: [1.25, 10], source: [15, 120], why: '#269: no -pro row; the -pro sibling at 12x the row\'s rates' },
-  { sourceId: 'openai/gpt-5.1-codex-mini', row: 'gpt-5.1', table: [1.25, 10], source: [0.25, 2], why: '#269: no codex-mini row; priced 5x over by its parent' },
-  { sourceId: 'openai/gpt-5.2-pro', row: 'gpt-5.2', table: [1.75, 14], source: [21, 168], why: '#269: no -pro row; the -pro sibling at 12x the row\'s rates' },
-  { sourceId: 'openai/gpt-5.3-codex', row: 'gpt-5', table: [1.25, 10], source: [1.75, 14], why: '#269: the rule lets gpt-5 name gpt-5.3-codex (a dot after the prefix isn\'t a digit), so any gpt-5.x without a row is priced as gpt-5' },
-  { sourceId: 'openai/gpt-5.4-image-2', row: 'gpt-5.4', table: [2.5, 15], source: [8, 15], why: '#269: no -image row; as gpt-5-image' },
-  { sourceId: 'openai/gpt-5.4-pro', row: 'gpt-5.4', table: [2.5, 15], source: [30, 180], why: '#269: no -pro row; the -pro sibling at 12x the row\'s rates' },
-  { sourceId: 'openai/gpt-5.5-pro', row: 'gpt-5.5', table: [5, 30], source: [30, 180], why: '#269: no -pro row; the -pro sibling at 6x the row\'s rates' },
+  { sourceId: 'google/gemini-2.5-pro-preview', row: 'gemini-2.5-pro', table: [1.25, 10], source: [1.25, 10], fields: ['cacheWritePerMillion', 'longPrompt.cacheReadPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens'], why: "#269: a preview id priced by the GA row at the same base rates; the fields are the row's own gaps against the source (a write rate, a >200k tier the row comments), not the preview's" },
+  { sourceId: 'google/gemini-3.1-flash-lite-preview', row: 'gemini-3.1-flash-lite', table: [0.25, 1.5], source: [0.25, 1.5], fields: ['cacheWritePerMillion'], why: "#269: a preview id priced by the GA row at the same base rates; the source's write rate, which the row lacks" },
+  { sourceId: 'google/gemini-3.1-pro-preview-customtools', row: 'gemini-3.1-pro-preview', table: [2, 12], source: [2, 12], fields: ['cacheWritePerMillion', 'longPrompt.cacheReadPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens'], why: "the row says it covers this id, priced the same; the fields are the row's own gaps against the source (a write rate, a >200k tier)" },
+  { sourceId: 'openai/gpt-5-image', row: 'gpt-5', table: [1.25, 10], source: [10, 10], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion'], why: '#269: no -image row; an image model priced by the image, which the table has no field for; a pricing: null row would stop the fall-through' },
+  { sourceId: 'openai/gpt-5-image-mini', row: 'gpt-5', table: [1.25, 10], source: [2.5, 2], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion', 'outputPerMillion'], why: '#269: no -image row; as gpt-5-image' },
+  { sourceId: 'openai/gpt-5-pro', row: 'gpt-5', table: [1.25, 10], source: [15, 120], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion', 'outputPerMillion'], why: "#269: no -pro row; the -pro sibling at 12x the row's rates" },
+  { sourceId: 'openai/gpt-5.1-codex', row: 'gpt-5.1', table: [1.25, 10], source: [1.25, 10], fields: ['cacheReadPerMillion'], why: "#269: no codex row; the parent's base rates, but the source reads codex's cache read at another rate" },
+  { sourceId: 'openai/gpt-5.1-codex-mini', row: 'gpt-5.1', table: [1.25, 10], source: [0.25, 2], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion', 'outputPerMillion'], why: '#269: no codex-mini row; priced 5x over by its parent' },
+  { sourceId: 'openai/gpt-5.2-pro', row: 'gpt-5.2', table: [1.75, 14], source: [21, 168], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion', 'outputPerMillion'], why: "#269: no -pro row; the -pro sibling at 12x the row's rates" },
+  { sourceId: 'openai/gpt-5.3-codex', row: 'gpt-5', table: [1.25, 10], source: [1.75, 14], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion', 'outputPerMillion'], why: "#269: the rule lets gpt-5 name gpt-5.3-codex (a dot after the prefix isn't a digit), so any gpt-5.x without a row is priced as gpt-5" },
+  { sourceId: 'openai/gpt-5.4-image-2', row: 'gpt-5.4', table: [2.5, 15], source: [8, 15], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion'], why: '#269: no -image row; as gpt-5-image' },
+  { sourceId: 'openai/gpt-5.4-pro', row: 'gpt-5.4', table: [2.5, 15], source: [30, 180], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens', 'outputPerMillion'], why: "#269: no -pro row; the -pro sibling at 12x the row's rates, with a tier of its own" },
+  { sourceId: 'openai/gpt-5.5-pro', row: 'gpt-5.5', table: [5, 30], source: [30, 180], fields: ['cacheReadPerMillion', 'cacheWritePerMillion', 'inputPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens', 'outputPerMillion'], why: "#269: no -pro row; the -pro sibling at 6x the row's rates, with a tier of its own" },
+  { sourceId: 'openai/gpt-5.6-luna-pro', row: 'gpt-5.6-luna', table: [0.2, 1.2], source: [0.2, 1.2], fields: ['longPrompt.cacheReadPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens'], why: "#269: no -pro row; the -pro sibling at the row's base rates, but the source gives it a long-prompt tier the table has no field for (default-pricing.ts says so at the row)" },
+  { sourceId: 'openai/gpt-5.6-sol-pro', row: 'gpt-5.6-sol', table: [4, 20], source: [4, 20], fields: ['longPrompt.cacheReadPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens'], why: '#269: no -pro row; as gpt-5.6-luna-pro' },
+  { sourceId: 'openai/gpt-5.6-terra-pro', row: 'gpt-5.6-terra', table: [2, 12], source: [2, 12], fields: ['longPrompt.cacheReadPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens'], why: '#269: no -pro row; as gpt-5.6-luna-pro' },
+  { sourceId: 'openai/gpt-6-astra-pro', row: 'gpt-6-astra', table: [10, 50], source: [10, 50], fields: ['longPrompt.cacheReadPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens'], why: '#269: no -pro row; as gpt-5.6-luna-pro' },
+  { sourceId: 'openai/gpt-6.1-sol-pro', row: 'gpt-6.1-sol', table: [2, 10], source: [2, 10], fields: ['cacheWritePerMillion', 'longPrompt.cacheReadPerMillion', 'longPrompt.cacheWritePerMillion', 'longPrompt.inputPerMillion', 'longPrompt.outputPerMillion', 'longPrompt.overTokens'], why: '#269: no -pro row; as gpt-5.6-luna-pro, plus the write rate the row lacks until #279' },
 ];
 
 /** Source models of the three providers the table has no row for at all (not even `pricing: null`): unpriced, warned about per process. #249 (the GPT-6.x and Gemini 4 families), and the rest by reason. 47 at the 2026-11-23 snapshot, three of them seen under a variant alone. */
@@ -186,17 +200,20 @@ const rowOf = (pricing: object | undefined, id: string) =>
 /** A row's rates in effect at the snapshot's instant, through the table's own lookup. */
 const effective = (prefix: string): TablePricing => getDefaultPricing(prefix, AT)!;
 const sourceModelOf = (prefix: string): SourceModel | undefined => bySourceId.get(sourceIdFor(prefix) ?? '');
-const baseOf = (d: ReturnType<typeof comparePricing>) => d.filter((x) => x.field === 'inputPerMillion' || x.field === 'outputPerMillion');
 const siblingsFound = () => {
-  const out: Array<{ model: SourceModel; row: string; table: [number | undefined, number | undefined]; source: [number | undefined, number | undefined] }> = [];
+  const out: Array<{ model: SourceModel; row: string; table: [number | undefined, number | undefined]; source: [number | undefined, number | undefined]; fields: string[] }> = [];
   for (const model of snapshot.models) {
-    const id = tableIdFor(model.id);
+    const bare = bareSourceId(model.id);
+    // A variant beside its bare entry is the bare entry's business; one alone stands for the model.
+    if (bare !== model.id && bySourceId.has(bare)) continue;
+    const id = tableIdFor(bare);
     if (!id) continue;
     const row = rowOf(getDefaultPricing(id, AT), id);
     if (!row || row.prefix === id || row.pricing === null) continue;
     const t = effective(row.prefix), s = pricingFromSource(model);
-    if (baseOf(comparePricing(t, s)).length === 0) continue;
-    out.push({ model, row: row.prefix, table: [t.inputPerMillion, t.outputPerMillion], source: [s.inputPerMillion, s.outputPerMillion] });
+    const fields = comparePricing(t, s).map((d) => d.field).sort();
+    if (fields.length === 0) continue;
+    out.push({ model, row: row.prefix, table: [t.inputPerMillion, t.outputPerMillion], source: [s.inputPerMillion, s.outputPerMillion], fields });
   }
   return out;
 };
@@ -236,32 +253,33 @@ describe('the built-in pricing table against the source snapshot', () => {
     const sourceId = sourceIdFor(row.prefix);
     const model = sourceModelOf(row.prefix);
     if (!model) continue;
-    it(`${row.prefix} matches ${sourceId}`, () => {
-      expect(rowOf(effective(row.prefix), row.prefix), `${row.prefix} resolves to its own row`).toBe(row);
-      const source = pricingFromSource(model);
-      expect(source.unreadable, `${sourceId} carries a rate this reading can't take`).toEqual([]);
-      expect(source.furtherTiers, `${sourceId} has more tiers than the table's one longPrompt`).toBe(0);
-      const differences = comparePricing(effective(row.prefix), source);
-      const unexplained = differences.filter((d) => {
-        const g = KNOWN_GAPS.find((k) => k.prefix === row.prefix && k.field === d.field);
-        return !g || !sameFigure(d.field, g.table, d.table) || !sameFigure(d.field, g.source, d.source);
-      });
-      const lines = unexplained.map((d) => {
-        const g = KNOWN_GAPS.find((k) => k.prefix === row.prefix && k.field === d.field);
-        const was = g ? ` (listed as table ${show(g.table)}, source ${show(g.source)}: ${g.why})` : '';
-        return `${d.field}: table ${show(d.table)}, source ${show(d.source)}${was}`;
-      });
-      expect(unexplained.map((d) => d.field), `${row.prefix} vs ${sourceId} (snapshot ${snapshot.readAt}):\n  ${lines.join('\n  ')}`).toEqual([]);
+    it(`${row.prefix} matches ${sourceId}`, () => checkRow(row, model, sourceId));
+  }
+
+  function checkRow(row: (typeof priced)[number], model: SourceModel, sourceId: string | null): void {
+    expect(rowOf(effective(row.prefix), row.prefix), `${row.prefix} resolves to its own row`).toBe(row);
+    const source = pricingFromSource(model);
+    expect(source.unreadable, `${sourceId} carries a rate this reading can't take`).toEqual([]);
+    expect(source.furtherTiers, `${sourceId} has more tiers than the table's one longPrompt`).toBe(0);
+    const differences = comparePricing(effective(row.prefix), source);
+    const unexplained = differences.filter((d) => {
+      const g = KNOWN_GAPS.find((k) => k.prefix === row.prefix && k.field === d.field);
+      return !g || !sameFigure(d.field, g.table, d.table) || !sameFigure(d.field, g.source, d.source);
     });
+    const lines = unexplained.map((d) => {
+      const g = KNOWN_GAPS.find((k) => k.prefix === row.prefix && k.field === d.field);
+      const was = g ? ` (listed as table ${show(g.table)}, source ${show(g.source)}: ${g.why})` : '';
+      return `${d.field}: table ${show(d.table)}, source ${show(d.source)}${was}`;
+    });
+    expect(unexplained.map((d) => d.field), `${row.prefix} vs ${sourceId} (snapshot ${snapshot.readAt}):\n  ${lines.join('\n  ')}`).toEqual([]);
   }
 
   it('a source model with an unreadable rate fails its row before any comparison', () => {
     const row = priced.find((r) => r.prefix === 'gpt-5.4')!;
     const model = { ...sourceModelOf(row.prefix)!, pricing: { ...sourceModelOf(row.prefix)!.pricing, completion: 'invalid' } };
-    const source = pricingFromSource(model);
-    expect(source.unreadable).toEqual(['outputPerMillion']);
-    // Were it compared, the unreadable field would read as absent — and absent on both sides passes; the row test asks unreadable first.
-    expect(comparePricing(effective(row.prefix), source).some((d) => d.field === 'outputPerMillion')).toBe(true);
+    expect(pricingFromSource(model).unreadable).toEqual(['outputPerMillion']);
+    // The row check itself, on that model: it fails on the unreadable rate, before any figure is compared.
+    expect(() => checkRow(row, model, sourceIdFor(row.prefix))).toThrow(/carries a rate this reading can't take/);
   });
 
   it('lists each known gap once, with a reason, and none the table no longer has or whose figures moved', () => {
@@ -285,7 +303,7 @@ describe('the built-in pricing table against the source snapshot', () => {
     expect(stale).toEqual([]);
   });
 
-  it('prices no source model by a sibling row at other base rates, beyond the known ones', () => {
+  it('prices no source model by a sibling row at other rates, in any field, beyond the known ones', () => {
     const found: string[] = [];
     for (const f of siblingsFound()) {
       const entry = KNOWN_SIBLINGS.find((k) => k.sourceId === f.model.id);
@@ -299,12 +317,12 @@ describe('the built-in pricing table against the source snapshot', () => {
     expect(found).toEqual([]);
   });
 
-  it('lists no known sibling that is gone, has its own row, or is priced at its base rates', () => {
+  it('lists no known sibling that is gone, has its own row, is priced at its rates, or differs on other fields now', () => {
     const now = new Map(siblingsFound().map((f) => [f.model.id, f]));
     const stale = KNOWN_SIBLINGS.filter((k) => !now.has(k.sourceId)).map((k) => {
       const model = bySourceId.get(k.sourceId);
       if (!model) return `${k.sourceId}: gone from the source (listed under row ${k.row}: ${k.why}) — delete the entry`;
-      const id = tableIdFor(model.id)!;
+      const id = tableIdFor(bareSourceId(model.id))!;
       const row = rowOf(getDefaultPricing(id, AT), id);
       if (!row) {
         return PRICING_TABLE.some((r) => r.pricing === null && prefixNames(r.prefix, id))
@@ -313,8 +331,12 @@ describe('the built-in pricing table against the source snapshot', () => {
       }
       if (row.prefix === id) return `${k.sourceId}: has its own row now — delete the entry`;
       const s = pricingFromSource(model), t = effective(row.prefix);
-      return `${k.sourceId}: row ${row.prefix} prices it at its base rates now (input ${show(t.inputPerMillion)} vs ${show(s.inputPerMillion)}, output ${show(t.outputPerMillion)} vs ${show(s.outputPerMillion)}; listed as ${show(k.table[0])}/${show(k.table[1])} vs ${show(k.source[0])}/${show(k.source[1])}) — delete the entry`;
+      return `${k.sourceId}: row ${row.prefix} prices it at its rates now (input ${show(t.inputPerMillion)} vs ${show(s.inputPerMillion)}, output ${show(t.outputPerMillion)} vs ${show(s.outputPerMillion)}; listed as ${show(k.table[0])}/${show(k.table[1])} vs ${show(k.source[0])}/${show(k.source[1])}) — delete the entry`;
     });
+    for (const k of KNOWN_SIBLINGS) {
+      const f = now.get(k.sourceId);
+      if (f && f.fields.join(',') !== k.fields.join(',')) stale.push(`${k.sourceId}: differs on ${f.fields.join(', ')} now, listed with ${k.fields.join(', ')} — update the entry`);
+    }
     expect(stale).toEqual([]);
     const ids = KNOWN_SIBLINGS.map((k) => k.sourceId);
     expect(ids.filter((id, i) => ids.indexOf(id) !== i), 'a sibling listed twice').toEqual([]);
@@ -339,7 +361,7 @@ describe('the built-in pricing table against the source snapshot', () => {
           gaps.push(`  gap(${JSON.stringify(row.prefix)}, ${JSON.stringify(d.field)}, ${lit(d.table)}, ${lit(d.source)}, ''),`);
         }
       }
-      const sibs = siblingsFound().map((f) => `  { sourceId: ${JSON.stringify(f.model.id)}, row: ${JSON.stringify(f.row)}, table: [${lit(f.table[0])}, ${lit(f.table[1])}], source: [${lit(f.source[0])}, ${lit(f.source[1])}], why: '' },`);
+      const sibs = siblingsFound().map((f) => `  { sourceId: ${JSON.stringify(f.model.id)}, row: ${JSON.stringify(f.row)}, table: [${lit(f.table[0])}, ${lit(f.table[1])}], source: [${lit(f.source[0])}, ${lit(f.source[1])}], fields: ${JSON.stringify(f.fields)}, why: '' },`);
       const unp = unpricedFound().map((id) => `  ${JSON.stringify(id)},`);
       console.log(`__GAPS__\n${gaps.join('\n')}\n__SIBLINGS__\n${sibs.join('\n')}\n__UNPRICED__\n${unp.join('\n')}\n__END__`);
     });
@@ -347,6 +369,16 @@ describe('the built-in pricing table against the source snapshot', () => {
 });
 
 describe('reading the source', () => {
+  it('sourceIdFor dots the version, never a version and a date', () => {
+    expect(sourceIdFor('claude-sonnet-4-5-20250929')).toBe('anthropic/claude-sonnet-4.5-20250929');
+    expect(sourceIdFor('claude-sonnet-4-5')).toBe('anthropic/claude-sonnet-4.5');
+    expect(sourceIdFor('claude-opus-4-1')).toBe('anthropic/claude-opus-4.1');
+    expect(sourceIdFor('claude-opus-4')).toBe('anthropic/claude-opus-4');
+    expect(sourceIdFor('claude-3-5-haiku')).toBe('anthropic/claude-3.5-haiku');
+    expect(sourceIdFor('claude-3-5-haiku-20241022')).toBe('anthropic/claude-3.5-haiku-20241022');
+    expect(sourceIdFor('claude-mythos-5-2')).toBe('anthropic/claude-mythos-5.2');
+  });
+
   it('perMillion reads a per-token string as dollars per million and nothing else as a rate', () => {
     expect(perMillion('0.0000004')).toBeCloseTo(0.4, 12);
     expect(perMillion('0')).toBe(0);

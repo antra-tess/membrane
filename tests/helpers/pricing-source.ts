@@ -106,7 +106,11 @@ export interface SourcePricing {
  */
 export function sourceIdFor(prefix: string): string | null {
   if (prefix.startsWith('claude-')) {
-    const dotted = prefix.replace(/^claude-(\d)-(\d)-(\w+)$/, 'claude-$1.$2-$3').replace(/-(\d+)-(\d+)$/, '-$1.$2');
+    // claude-3-5-haiku → claude-3.5-haiku; claude-sonnet-4-5[-20250929] → claude-sonnet-4.5[-20250929];
+    // claude-opus-4 stays. The dot joins the version's two numbers, never a number and a date.
+    const dotted = prefix
+      .replace(/^claude-(\d)-(\d)-/, 'claude-$1.$2-')
+      .replace(/^(claude-[a-z]+)-(\d+)-(\d+)(?=$|-\d{8}$)/, '$1-$2.$3');
     return `anthropic/${dotted}`;
   }
   if (/^(gpt-|chatgpt-|o\d)/.test(prefix)) return `openai/${prefix}`;
