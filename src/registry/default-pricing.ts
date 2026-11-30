@@ -169,9 +169,12 @@ export const PRICING_TABLE: readonly PricingRow[] = [
   // The GPT-6.2, GPT-6.1 and GPT-6 rows below are OpenAI's pricing page as
   // read 2026-11-30 (developers.openai.com/api/docs/pricing, Standard tier,
   // short context), cross-checked against OpenRouter's model list of
-  // 2026-11-23 where it carries the id; the 12-hour write is 2.5× input, as
-  // the page's column shows. The specialized configurations whose page row
-  // carries a write price have it; gpt-6-astra-law has none (below).
+  // 2026-11-23 where it carries the id. Two rows the page lists only in its
+  // Batch table, gpt-6.1-terra and gpt-6-luna, take OpenRouter's Standard
+  // figures, twice the page's Batch ones, as every other row's are. The
+  // 12-hour write is 2.5× input, as the page's column shows. The specialized
+  // configurations whose page row carries a write price have it;
+  // gpt-6-astra-law has none (below).
   {
     prefix: 'gpt-6.2-astra-law',
     pricing: { inputPerMillion: 8, outputPerMillion: 40, cacheWritePerMillion: 10, cacheWrite1hPerMillion: 20, cacheReadPerMillion: 0.40, currency: 'USD', asOf: '2026-11-30' },

@@ -4,7 +4,7 @@
  * of 2026-11-23 have them. A row that moves fails here with its figure.
  */
 import { describe, expect, it } from 'vitest';
-import { getDefaultPricing } from '../../src/registry/default-pricing.js';
+import { PRICING_TABLE, getDefaultPricing } from '../../src/registry/default-pricing.js';
 
 const ROWS: Array<[string, number, number, number, number, number]> = [
   // id, input, output, cached input, 30-minute write, 12-hour write
@@ -31,8 +31,12 @@ describe('the GPT-6 rows match OpenAI\'s page', () => {
     });
   }
 
-  it('each row resolves to itself, not to a shorter prefix', () => {
-    for (const [id] of ROWS) expect(getDefaultPricing(id)!.inputPerMillion, id).toBe(ROWS.find((r) => r[0] === id)![1]);
+  it('each id has a row of its own, and resolves to it, not to a shorter prefix', () => {
+    for (const [id] of ROWS) {
+      const own = PRICING_TABLE.find((r) => r.prefix === id);
+      expect(own, `${id} has its own row`).toBeDefined();
+      expect(getDefaultPricing(id), `${id} resolves to its own row`).toBe(own!.pricing as ReturnType<typeof getDefaultPricing>);
+    }
     // The specialized configurations resolve to their own rows, not the flagship's.
     expect(getDefaultPricing('gpt-6.2-astra-law')).not.toBe(getDefaultPricing('gpt-6.2-astra'));
     expect(getDefaultPricing('gpt-6.2-sol-healthcare')).not.toBe(getDefaultPricing('gpt-6.2-sol'));
