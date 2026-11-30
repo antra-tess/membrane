@@ -174,6 +174,15 @@ export const PRICING_TABLE: readonly PricingRow[] = [
     pricing: { inputPerMillion: 10, outputPerMillion: 50, cacheWritePerMillion: 10, cacheReadPerMillion: 1.00, currency: 'USD', asOf: '2026-11-22' },
   },
   {
+    // Healthcare configuration of GPT-6 Astra: the same input, output and
+    // cached input as gpt-6-astra, no write price on the page (Specialized
+    // models, Standard, short context), so write = input, as gpt-6-astra-law.
+    // Without its own row the prefix rule priced its writes by gpt-6-astra's
+    // 1.25× and 2.5×.
+    prefix: 'gpt-6-astra-healthcare',
+    pricing: { inputPerMillion: 10, outputPerMillion: 50, cacheWritePerMillion: 10, cacheReadPerMillion: 1.00, currency: 'USD', asOf: '2026-11-27' },
+  },
+  {
     prefix: 'gpt-6-astra',
     pricing: { inputPerMillion: 10, outputPerMillion: 50, cacheWritePerMillion: 12.5, cacheWrite1hPerMillion: 25, cacheReadPerMillion: 1.00, currency: 'USD', asOf: '2026-09-06' },
   },

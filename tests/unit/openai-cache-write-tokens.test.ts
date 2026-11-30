@@ -193,7 +193,7 @@ describe('OpenAI Chat Completions cache writes', () => {
 });
 
 describe('OpenAI rows', () => {
-  it('price a 30-minute write at 1.25× and a 12-hour write at 2.5× input from GPT-5.6 on; at the input rate before, and on gpt-6-astra-law', () => {
+  it('price a 30-minute write at 1.25× and a 12-hour write at 2.5× input from GPT-5.6 on; at the input rate before, and on gpt-6-astra-law and gpt-6-astra-healthcare', () => {
     for (const id of ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.6-cyber']) {
       const row = getDefaultPricing(id)!;
       expect(row.cacheWritePerMillion, id).toBeCloseTo(row.inputPerMillion * 1.25, 12);
@@ -203,6 +203,10 @@ describe('OpenAI rows', () => {
     const law = getDefaultPricing('gpt-6-astra-law')!;
     expect(law).toMatchObject({ inputPerMillion: 10, outputPerMillion: 50, cacheWritePerMillion: 10 });
     expect(law.cacheWrite1hPerMillion).toBeUndefined();
+    // The healthcare configuration the same way: no write price on its page row, so write = input, not gpt-6-astra's premium.
+    const healthcare = getDefaultPricing('gpt-6-astra-healthcare')!;
+    expect(healthcare).toMatchObject({ inputPerMillion: 10, outputPerMillion: 50, cacheWritePerMillion: 10, cacheReadPerMillion: 1.00 });
+    expect(healthcare.cacheWrite1hPerMillion).toBeUndefined();
     // A GPT-5.6 id without a row is unpriced, not priced as gpt-5.
     expect(getDefaultPricing('gpt-5.6')).toBeUndefined();
     expect(getDefaultPricing('gpt-5.6-mini')).toBeUndefined();
