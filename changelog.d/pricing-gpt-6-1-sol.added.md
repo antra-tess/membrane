@@ -1,5 +1,1 @@
-- Default pricing has a `gpt-6.1-sol` row ($2 / $10 per MTok, cached input
-  $0.10, as of 2026-11-09, from https://platform.openai.com/docs/pricing), so a
-  host running it through the OpenAI or Codex path gets an `estimatedCost`
-  instead of `[membrane:cost] no pricing for model "gpt-6.1-sol"` on every call
-  (#249).
+- Default pricing has a `gpt-6.1-sol` row, from OpenAI's pricing page (https://developers.openai.com/api/docs/pricing, Flagship models, Standard tier, short context of up to 272K input tokens), read 2026-11-25: $2 input, $10 output, $0.10 cached input, $2.50 for a 30-minute cache write and $5.00 for a 12-hour one (1.25× and 2.5× input, as the GPT-5.6 and GPT-6 rows with a write premium), per million tokens. So a host running it through the OpenAI or Codex path gets an `estimatedCost` instead of `[membrane:cost] no pricing for model "gpt-6.1-sol"` on every call (#249). Beside it, a `gpt-6.1-sol-healthcare` row at the same input, output and cached input, with the write at the input rate, since the page's Specialized models table lists no write price for it (read 2026-11-27); without its own row the prefix rule priced it by gpt-6.1-sol's premium.
