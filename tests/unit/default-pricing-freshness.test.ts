@@ -19,7 +19,7 @@ import type {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe('default pricing rows match the published price pages (2026-08-25)', () => {
+describe('default pricing rows match the published price pages', () => {
   it('prices claude-opus-4-6 at the current rate, not the retired-Opus-4 rate', () => {
     const pricing = getDefaultPricing('claude-opus-4-6-20260115');
     expect(pricing?.inputPerMillion).toBe(5);

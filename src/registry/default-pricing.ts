@@ -163,9 +163,10 @@ export const PRICING_TABLE: readonly PricingRow[] = [
   // rate itself on earlier models and on the specialized models whose page
   // row shows no write price, which charge nothing extra for a write. A row
   // without one would leave written tokens unpriced, since the adapter's
-  // cache-inclusive usage takes them out of the input count. The four GPT-5.6
-  // and GPT-6 rows are the standard tier under 272K context, as the gpt-5.5
-  // and gpt-5.4 rows below; above it OpenAI doubles input and write rates.
+  // cache-inclusive usage takes them out of the input count. The GPT-5.6 and
+  // GPT-6 rows with a write premium are the standard tier under 272K context,
+  // as the gpt-5.5 and gpt-5.4 rows below; above it OpenAI doubles input and
+  // write rates.
   {
     // Legal configuration of GPT-6 Astra: the same input and output as
     // gpt-6-astra, no write price on the page, so write = input. Its own row,
@@ -176,6 +177,15 @@ export const PRICING_TABLE: readonly PricingRow[] = [
   {
     prefix: 'gpt-6-astra',
     pricing: { inputPerMillion: 10, outputPerMillion: 50, cacheWritePerMillion: 12.5, cacheWrite1hPerMillion: 25, cacheReadPerMillion: 1.00, currency: 'USD', asOf: '2026-09-06' },
+  },
+  {
+    // Healthcare configuration of GPT-6.1 Sol: the same input, output and
+    // cached input as gpt-6.1-sol, no write price on the page (Specialized
+    // models, Standard, short context; promotional at least through
+    // 2026-12-31), so write = input. Its own row, or the prefix rule prices
+    // it by gpt-6.1-sol's 1.25× and 2.5× writes.
+    prefix: 'gpt-6.1-sol-healthcare',
+    pricing: { inputPerMillion: 2, outputPerMillion: 10, cacheWritePerMillion: 2, cacheReadPerMillion: 0.10, currency: 'USD', asOf: '2026-11-27' },
   },
   {
     prefix: 'gpt-6.1-sol',
