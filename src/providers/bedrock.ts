@@ -111,6 +111,7 @@ interface BedrockMessageResponse {
   usage: {
     input_tokens: number;
     output_tokens: number;
+    output_tokens_details?: { thinking_tokens?: number | null } | null;
     cache_creation_input_tokens?: number;
     cache_read_input_tokens?: number;
   };
@@ -142,6 +143,7 @@ interface BedrockStreamEvent {
   usage?: {
     input_tokens: number;
     output_tokens: number;
+    output_tokens_details?: { thinking_tokens?: number | null } | null;
     cache_creation_input_tokens?: number | null;
     cache_read_input_tokens?: number | null;
   };
@@ -606,6 +608,7 @@ export class BedrockAdapter implements ProviderAdapter {
     let finalMessage: BedrockMessageResponse | undefined;
     let inputTokens = 0;
     let outputTokens = 0;
+    let thinkingTokens: number | undefined;
     let inputReported = false;
     let outputReported = false;
     let cacheCreationTokens: number | undefined;
@@ -809,6 +812,8 @@ export class BedrockAdapter implements ProviderAdapter {
                 if (eventData.usage) {
                   outputTokens = eventData.usage.output_tokens;
                   if (typeof eventData.usage.output_tokens === 'number') outputReported = true;
+                  const details = (eventData.usage as { output_tokens_details?: { thinking_tokens?: unknown } | null }).output_tokens_details;
+                  if (typeof details?.thinking_tokens === 'number') thinkingTokens = details.thinking_tokens;
                   // message_delta carries cumulative cache metrics.
                   if (eventData.usage.cache_creation_input_tokens != null) {
                     cacheCreationTokens = eventData.usage.cache_creation_input_tokens;
@@ -892,6 +897,7 @@ export class BedrockAdapter implements ProviderAdapter {
       usage: {
         input_tokens: inputTokens,
         output_tokens: outputTokens,
+        ...(thinkingTokens !== undefined ? { output_tokens_details: { thinking_tokens: thinkingTokens } } : {}),
         ...(cacheCreationTokens != null ? { cache_creation_input_tokens: cacheCreationTokens } : {}),
         ...(cacheReadTokens != null ? { cache_read_input_tokens: cacheReadTokens } : {}),
       },
@@ -949,6 +955,8 @@ export class BedrockAdapter implements ProviderAdapter {
         outputTokens: response.usage.output_tokens,
         cacheCreationTokens: response.usage.cache_creation_input_tokens,
         cacheReadTokens: response.usage.cache_read_input_tokens,
+        ...(typeof response.usage.output_tokens_details?.thinking_tokens === 'number'
+          ? { thinkingTokens: response.usage.output_tokens_details.thinking_tokens } : {}),
       },
       ...unreportedUsage(response.usage?.input_tokens, response.usage?.output_tokens),
       ...readInputTransformations(response.input_transformations, (rawRequest as { messages?: unknown } | undefined)?.messages),

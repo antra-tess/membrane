@@ -21,6 +21,7 @@ import { isRawItemCarrier } from '../utils/fidelity.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
 import { toolUseInputFromText, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
+import { outputOf } from './openai-compatible.js';
 
 interface OpenAIContentPart {
   type: 'text' | 'image_url';
@@ -527,6 +528,7 @@ export class OpenAIAdapter implements ProviderAdapter {
 
     const cachedTokens = response.usage?.prompt_tokens_details?.cached_tokens;
     const writtenTokens = response.usage?.prompt_tokens_details?.cache_write_tokens;
+    // Reasoning tokens are inside completion_tokens (OpenAI's usage), as thinkingTokens is inside outputTokens.
 
     return {
       content: this.messageToContent(message),
@@ -535,7 +537,7 @@ export class OpenAIAdapter implements ProviderAdapter {
       stopSequence: undefined,
       usage: {
         inputTokens: response.usage?.prompt_tokens ?? 0,
-        outputTokens: response.usage?.completion_tokens ?? 0,
+        ...outputOf(response.usage as Parameters<typeof outputOf>[0]),
         // Chat Completions reports a prompt-cache write as prompt_tokens_details.cache_write_tokens,
         // inside prompt_tokens, as the Responses API does in input_tokens_details (openai-responses-api.ts).
         // Only the Responses API reports the 30-minute / 12-hour split.
@@ -566,7 +568,7 @@ export class OpenAIAdapter implements ProviderAdapter {
       stopSequence: undefined,
       usage: {
         inputTokens: streamUsage?.prompt_tokens ?? 0,
-        outputTokens: streamUsage?.completion_tokens ?? 0,
+        ...outputOf(streamUsage as Parameters<typeof outputOf>[0]),
         ...(typeof cachedTokens === 'number' ? { cacheReadTokens: cachedTokens } : {}),
         ...(typeof writtenTokens === 'number' ? { cacheCreationTokens: writtenTokens } : {}),
       },

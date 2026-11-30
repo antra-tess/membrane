@@ -23,6 +23,7 @@ import { isRawItemCarrier } from '../utils/fidelity.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
 import { toolUseInputFromText, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
+import { outputOf } from './openai-compatible.js';
 
 /** Content block for messages through OpenRouter */
 type OpenRouterContentBlock =
@@ -109,6 +110,8 @@ interface OpenRouterResponse {
     prompt_tokens_details?: {
       cached_tokens?: number;
     };
+    /** OpenAI's field for the reasoning count, inside completion_tokens; OpenRouter normalises the count to it, while a routed provider's own usage fields can ride beside it (the cache fields below). */
+    completion_tokens_details?: { reasoning_tokens?: number } | null;
   };
 }
 
@@ -614,7 +617,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
       stopSequence: undefined,
       usage: {
         inputTokens: response.usage?.prompt_tokens ?? 0,
-        outputTokens: response.usage?.completion_tokens ?? 0,
+        ...outputOf(response.usage as Parameters<typeof outputOf>[0]),
         cacheCreationTokens: cacheCreationTokens ?? undefined,
         ...cacheCreation1h(response.usage?.cache_creation),
         cacheReadTokens: cacheReadTokens ?? undefined,
@@ -647,7 +650,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
       stopSequence: undefined,
       usage: {
         inputTokens: streamUsage?.prompt_tokens ?? 0,
-        outputTokens: streamUsage?.completion_tokens ?? 0,
+        ...outputOf(streamUsage as Parameters<typeof outputOf>[0]),
         cacheCreationTokens: cacheCreationTokens ?? undefined,
         ...cacheCreation1h(streamUsage?.cache_creation),
         cacheReadTokens: cacheReadTokens ?? undefined,

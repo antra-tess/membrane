@@ -595,6 +595,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       let model = '';
       let inputTokens = 0;
       let outputTokens = 0;
+      let thinkingTokens: number | undefined;
       let inputReported = false;
       let outputReported = false;
       let cacheCreationTokens: number | undefined;
@@ -814,12 +815,16 @@ export class AnthropicAdapter implements ProviderAdapter {
           stopDetails = delta.stop_details ?? undefined;
           const deltaUsage = event.usage as unknown as {
             output_tokens: number;
+            output_tokens_details?: { thinking_tokens?: number | null } | null;
             cache_creation_input_tokens?: number | null;
             cache_read_input_tokens?: number | null;
             cache_creation?: Record<string, unknown> | null;
           };
           outputTokens = deltaUsage.output_tokens ?? 0;
           if (typeof deltaUsage.output_tokens === 'number') outputReported = true;
+          // The thinking count, inside output_tokens (thinking is billed as
+          // output), where the API reports it (usage.output_tokens_details).
+          if (typeof deltaUsage.output_tokens_details?.thinking_tokens === 'number') thinkingTokens = deltaUsage.output_tokens_details.thinking_tokens;
           // message_delta carries cumulative cache metrics — use as authoritative
           if (deltaUsage.cache_creation_input_tokens != null) {
             const totalChanged = deltaUsage.cache_creation_input_tokens !== cacheCreationTokens;
@@ -892,6 +897,7 @@ export class AnthropicAdapter implements ProviderAdapter {
         usage: {
           inputTokens,
           outputTokens,
+          ...(thinkingTokens !== undefined ? { thinkingTokens } : {}),
           cacheCreationTokens,
           ...(hasCacheCreationBreakdown && cacheCreation1hTokens != null ? { cacheCreation1hTokens } : {}),
           cacheReadTokens,
@@ -911,6 +917,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             output_tokens: outputTokens,
             cache_creation_input_tokens: cacheCreationTokens,
             cache_read_input_tokens: cacheReadTokens,
+            ...(thinkingTokens !== undefined ? { output_tokens_details: { thinking_tokens: thinkingTokens } } : {}),
             ...(hasCacheCreationBreakdown ? {
               cache_creation: {
                 ephemeral_5m_input_tokens: cacheCreation5mTokens ?? 0,
@@ -1089,6 +1096,9 @@ export class AnthropicAdapter implements ProviderAdapter {
       usage: {
         inputTokens: response.usage.input_tokens,
         outputTokens: response.usage.output_tokens,
+        ...(typeof (response.usage as { output_tokens_details?: { thinking_tokens?: unknown } | null }).output_tokens_details?.thinking_tokens === 'number'
+          ? { thinkingTokens: (response.usage as unknown as { output_tokens_details: { thinking_tokens: number } }).output_tokens_details.thinking_tokens }
+          : {}),
         cacheCreationTokens: (response.usage as any).cache_creation_input_tokens,
         ...cacheCreation1h((response.usage as any).cache_creation),
         cacheReadTokens: (response.usage as any).cache_read_input_tokens,
