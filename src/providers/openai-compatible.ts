@@ -109,20 +109,27 @@ interface OpenAIResponse {
  * total_tokens = prompt + completion. xAI's keeps them outside: total_tokens
  * = prompt + completion + reasoning (its docs' example: 663 + 50 + 124 =
  * 837). The total tells the two apart, so either endpoint's output is whole
- * and thinkingTokens is inside it, as the field means. A reasoning count
- * larger than the completion cannot be inside it either, so it is outside
- * whatever the total says. Otherwise a total that is missing, or fits
- * neither sum, is read as OpenAI's shape, as before.
+ * and thinkingTokens is inside it, as the field means. A total that is
+ * prompt + completion says OpenAI's shape whatever the counts; one that is
+ * prompt + completion + reasoning says xAI's. With no total, or one that
+ * fits neither sum, a reasoning count larger than the completion cannot be
+ * inside it, so it is outside; a smaller one is read as inside, as before.
+ * OpenAI and OpenRouter read their usage through this too, so an endpoint
+ * of xAI's shape behind either is priced whole.
  */
 export function outputOf(usage: OpenAIResponse['usage']): { outputTokens: number; thinkingTokens?: number } {
-  const completion = usage?.completion_tokens ?? 0;
+  const completion = usage?.completion_tokens;
+  // No output count: nothing was reported to hold a reasoning count, so none
+  // is published either (the output is marked unreported beside this).
+  if (typeof completion !== 'number') return { outputTokens: 0 };
   const reasoning = usage?.completion_tokens_details?.reasoning_tokens;
   if (typeof reasoning !== 'number') return { outputTokens: completion };
   const prompt = usage?.prompt_tokens;
   const total = usage?.total_tokens;
-  const outside = reasoning > completion
-    || (typeof prompt === 'number' && typeof total === 'number' && reasoning > 0
-      && total === prompt + completion + reasoning);
+  const totalKnown = typeof prompt === 'number' && typeof total === 'number';
+  const outside = totalKnown && total === prompt + completion ? false
+    : totalKnown && reasoning > 0 && total === prompt + completion + reasoning ? true
+    : reasoning > completion;
   return { outputTokens: outside ? completion + reasoning : completion, thinkingTokens: reasoning };
 }
 

@@ -218,6 +218,38 @@ describe('the xAI shape without a total, and the field when no count was reporte
     expect('thinkingTokens' in response.details.usage).toBe(false);
   });
 
+  it('no completion_tokens: no output count to hold a reasoning count, so neither is published', async () => {
+    const usage = { prompt_tokens: 100, completion_tokens_details: { reasoning_tokens: 20 } };
+    stubChat(usage, 'zz-model');
+    const whole = await compatible().complete(request);
+    expect(whole.usage.outputTokens).toBe(0);
+    expect('thinkingTokens' in whole.usage).toBe(false);
+    stubFetchWithSseLines(['{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}', JSON.stringify({ choices: [], usage }), '[DONE]']);
+    const streamed = await compatible().stream(request, { onChunk: () => {} } as any);
+    expect(streamed.usage.outputTokens).toBe(0);
+    expect('thinkingTokens' in streamed.usage).toBe(false);
+  });
+
+  it('a total of prompt + completion says OpenAI\'s shape, even where the reasoning count is larger than the completion', async () => {
+    stubChat({ prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, completion_tokens_details: { reasoning_tokens: 12 } }, 'zz-model');
+    expect((await compatible().complete(request)).usage).toEqual({ inputTokens: 100, outputTokens: 10, thinkingTokens: 12 });
+  });
+
+  it('OpenAI and OpenRouter read xAI\'s shape through the same rule, whole and stream', async () => {
+    const xai = { prompt_tokens: 663, completion_tokens: 50, total_tokens: 837, completion_tokens_details: { reasoning_tokens: 124 } };
+    const want = { inputTokens: 663, outputTokens: 174, thinkingTokens: 124 };
+    const sse = () => stubFetchWithSseLines(['{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}', JSON.stringify({ choices: [], usage: xai }), '[DONE]']);
+    stubChat(xai);
+    expect((await new OpenAIAdapter({ apiKey: 'sk-test' }).complete(chatRequest)).usage).toEqual(want);
+    sse();
+    expect((await new OpenAIAdapter({ apiKey: 'sk-test' }).stream(chatRequest, { onChunk: () => {} } as any)).usage).toEqual(want);
+    const routed = { ...chatRequest, model: 'openai/gpt-5.6-sol' };
+    stubChat(xai, 'openai/gpt-5.6-sol');
+    expect((await new OpenRouterAdapter({ apiKey: 'or-test' }).complete(routed)).usage).toMatchObject(want);
+    sse();
+    expect((await new OpenRouterAdapter({ apiKey: 'or-test' }).stream(routed, { onChunk: () => {} } as any)).usage).toMatchObject(want);
+  });
+
   it('a total that fits neither sum, with the reasoning inside the completion, stays OpenAI\'s shape', async () => {
     stubChat({ prompt_tokens: 100, completion_tokens: 60, total_tokens: 999, completion_tokens_details: { reasoning_tokens: 40 } }, 'zz-model');
     expect((await compatible().complete(request)).usage).toEqual({ inputTokens: 100, outputTokens: 60, thinkingTokens: 40 });
