@@ -166,6 +166,50 @@ export const PRICING_TABLE: readonly PricingRow[] = [
   // cache-inclusive usage takes them out of the input count. The four GPT-5.6
   // and GPT-6 rows are the standard tier under 272K context, as the gpt-5.5
   // and gpt-5.4 rows below; above it OpenAI doubles input and write rates.
+  // The GPT-6.2, GPT-6.1 and GPT-6 rows below are OpenAI's pricing page as
+  // read 2026-11-30 (developers.openai.com/api/docs/pricing, Standard tier,
+  // short context), cross-checked against OpenRouter's model list of
+  // 2026-11-23 where it carries the id; the 12-hour write is 2.5× input, as
+  // the page's column shows. The specialized configurations whose page row
+  // carries a write price have it; gpt-6-astra-law has none (below).
+  {
+    prefix: 'gpt-6.2-astra-law',
+    pricing: { inputPerMillion: 8, outputPerMillion: 40, cacheWritePerMillion: 10, cacheWrite1hPerMillion: 20, cacheReadPerMillion: 0.40, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    prefix: 'gpt-6.2-astra-healthcare',
+    pricing: { inputPerMillion: 8, outputPerMillion: 40, cacheWritePerMillion: 10, cacheWrite1hPerMillion: 20, cacheReadPerMillion: 0.40, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    prefix: 'gpt-6.2-astra',
+    pricing: { inputPerMillion: 8, outputPerMillion: 40, cacheWritePerMillion: 10, cacheWrite1hPerMillion: 20, cacheReadPerMillion: 0.40, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    prefix: 'gpt-6.2-sol-healthcare',
+    pricing: { inputPerMillion: 2, outputPerMillion: 10, cacheWritePerMillion: 2.5, cacheWrite1hPerMillion: 5, cacheReadPerMillion: 0.10, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    prefix: 'gpt-6.2-sol',
+    pricing: { inputPerMillion: 2, outputPerMillion: 10, cacheWritePerMillion: 2.5, cacheWrite1hPerMillion: 5, cacheReadPerMillion: 0.10, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    prefix: 'gpt-6.1-terra',
+    pricing: { inputPerMillion: 1, outputPerMillion: 5, cacheWritePerMillion: 1.25, cacheWrite1hPerMillion: 2.5, cacheReadPerMillion: 0.05, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    prefix: 'gpt-6-luna',
+    pricing: { inputPerMillion: 0.10, outputPerMillion: 0.50, cacheWritePerMillion: 0.125, cacheWrite1hPerMillion: 0.25, cacheReadPerMillion: 0.01, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    // Cyber (Trusted Access) configuration of GPT-6; the page's Specialized models table.
+    prefix: 'gpt-6-cyber',
+    pricing: { inputPerMillion: 20, outputPerMillion: 100, cacheWritePerMillion: 25, cacheWrite1hPerMillion: 50, cacheReadPerMillion: 2, currency: 'USD', asOf: '2026-11-30' },
+  },
+  {
+    // Life-sciences configuration of GPT-6; the page's Specialized models table (promotional at least through 2026-12-31).
+    prefix: 'gpt-6-rosalind',
+    pricing: { inputPerMillion: 10, outputPerMillion: 50, cacheWritePerMillion: 12.5, cacheWrite1hPerMillion: 25, cacheReadPerMillion: 1, currency: 'USD', asOf: '2026-11-30' },
+  },
   {
     // Legal configuration of GPT-6 Astra: the same input and output as
     // gpt-6-astra, no write price on the page, so write = input. Its own row,
