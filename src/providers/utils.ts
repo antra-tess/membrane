@@ -17,6 +17,17 @@ interface StreamErrorFrameFields {
   retry_delay?: unknown;
 }
 
+/**
+ * Structured error codes by which a provider refuses a request on policy
+ * grounds rather than for its shape: typed `safety`, not retryable, with the
+ * code kept. Matched against the error object's own `code` only, exactly;
+ * never its `type` (OpenAI sends `invalid_request` there beside it) or its
+ * message. OpenAI's Responses API sends `cyber_policy` in `response.failed`
+ * (`response.error.code`) and on `error` events ("This content was flagged
+ * for possible cybersecurity risk…").
+ */
+const POLICY_REFUSAL_CODES = new Set(['cyber_policy']);
+
 const RATE_LIMIT_FRAME_TOKENS = ['rate_limit', 'rate-limit', 'ratelimit', 'too_many_requests', 'resource_exhausted'];
 const OVERLOADED_FRAME_TOKENS = ['overloaded'];
 const SERVER_FRAME_TOKENS = ['server_error', 'internal', 'unavailable'];
@@ -102,6 +113,20 @@ export function throwOnStreamErrorFrame(
     `${providerLabel} ${errorNoun}` +
     `${httpStatus !== undefined ? ` (${httpStatus})` : ''}` +
     `${tokens.length > 0 ? ` [${tokens.join(' ')}]` : ''}: ${providerMessage}`;
+
+  // Exact match on the raw code: a padded or altered code is not this policy.
+  const code = typeof fields.code === 'string' ? fields.code : undefined;
+  if (code !== undefined && POLICY_REFUSAL_CODES.has(code)) {
+    throw new MembraneError({
+      type: 'safety',
+      message: description,
+      retryable: false,
+      httpStatus,
+      providerErrorCode: code,
+      rawError: parsed,
+      rawRequest,
+    });
+  }
 
   const overloadedShaped = frameTokensMatch(tokens, OVERLOADED_FRAME_TOKENS);
   const fallbackStatus = !streamError ? 500

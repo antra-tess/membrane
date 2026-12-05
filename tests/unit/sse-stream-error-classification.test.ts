@@ -391,3 +391,129 @@ describe('OpenAI Responses API terminal-response errors keep their classificatio
     expect(result.content[0].text).toBe('zz hello');
   });
 });
+
+/**
+ * OpenAI's cybersecurity policy block arrives as a failure carrying the
+ * structured code `cyber_policy`, beside the type `invalid_request`; only that
+ * code makes it a policy refusal.
+ */
+describe('OpenAI Responses API policy refusals (cyber_policy)', () => {
+  const policyText = 'This content was flagged for possible cybersecurity risk. zz';
+
+  async function responsesStreamError(dataLines: string[]): Promise<MembraneError> {
+    stubFetchWithSseLines(dataLines);
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+    const thrown = await rejectionFrom(adapter.stream(zzResponsesRequest as any, { onChunk: () => {} } as any));
+    expect(thrown).toBeInstanceOf(MembraneError);
+    return thrown as MembraneError;
+  }
+
+  function expectPolicyRefusal(error: MembraneError): void {
+    expect(error.type).toBe('safety');
+    expect(error.retryable).toBe(false);
+    expect(error.providerErrorCode).toBe('cyber_policy');
+    expect(error.message).toContain(policyText);
+    const info = classifyError(error);
+    expect(info.type).toBe('safety');
+    expect(info.retryable).toBe(false);
+    expect(info.providerErrorCode).toBe('cyber_policy');
+  }
+
+  it('types response.failed with error.code cyber_policy as a non-retryable safety refusal', async () => {
+    expectPolicyRefusal(await responsesStreamError([
+      responsesFailedFrame({ code: 'cyber_policy', message: policyText }),
+    ]));
+  });
+
+  it('types a top-level error event with code cyber_policy as a safety refusal', async () => {
+    expectPolicyRefusal(await responsesStreamError([
+      JSON.stringify({ type: 'error', code: 'cyber_policy', message: policyText, param: null }),
+    ]));
+  });
+
+  it('types an error event with a nested error carrying code cyber_policy as a safety refusal', async () => {
+    expectPolicyRefusal(await responsesStreamError([
+      JSON.stringify({ type: 'error', error: { type: 'invalid_request', code: 'cyber_policy', message: policyText, param: null } }),
+    ]));
+  });
+
+  it('types a non-streaming 200 body with error.code cyber_policy as a safety refusal', async () => {
+    jsonResponseStub({ id: 'resp_zz8', model: 'zz-model-1', status: 'failed', output: [], error: { code: 'cyber_policy', message: policyText } });
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.complete(zzResponsesRequest as any));
+
+    expect(thrown).toBeInstanceOf(MembraneError);
+    expectPolicyRefusal(thrown as MembraneError);
+  });
+
+  it('leaves an ordinary invalid_request (a bad parameter) as invalid_request', async () => {
+    const error = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: null, message: "zz Unsupported parameter: 'temperature'.", param: 'temperature' } }),
+    ]);
+
+    expect(error.type).toBe('invalid_request');
+    expect(error.retryable).toBe(false);
+    expect(error.providerErrorCode).toBe('invalid_request_error');
+  });
+
+  it('does not read cyber_policy out of message text with no structured code', async () => {
+    const error = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: `zz cyber_policy: ${policyText}` } }),
+    ]);
+
+    expect(error.type).toBe('invalid_request');
+    expect(error.providerErrorCode).not.toBe('cyber_policy');
+  });
+
+  it('does not type a padded code (" cyber_policy ") as a policy refusal', async () => {
+    const error = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: { type: 'invalid_request', code: ' cyber_policy ', message: policyText, param: null } }),
+    ]);
+
+    expect(error.type).not.toBe('safety');
+  });
+
+  it('does not read cyber_policy out of a type field, or out of a response.failed message', async () => {
+    const byType = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: { type: 'cyber_policy', code: 'invalid_value', message: 'zz bad value' } }),
+    ]);
+    expect(byType.type).not.toBe('safety');
+
+    const byMessage = await responsesStreamError([
+      responsesFailedFrame({ code: 'invalid_value', message: `cyber_policy ${policyText}` }),
+    ]);
+    expect(byMessage.type).not.toBe('safety');
+  });
+
+  it('leaves a refusal content part as a refusal stop, not an error', async () => {
+    jsonResponseStub({
+      id: 'resp_zz9',
+      model: 'zz-model-1',
+      status: 'completed',
+      output: [{ type: 'message', id: 'msg_zz9', role: 'assistant', status: 'completed', content: [{ type: 'refusal', refusal: 'zz I cannot help with that.' }] }],
+      usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+    });
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const result: any = await adapter.complete(zzResponsesRequest as any);
+
+    expect(result.stopReason).toBe('refusal');
+  });
+
+  it('leaves incomplete_details.reason content_filter as a refusal stop, not an error', async () => {
+    jsonResponseStub({
+      id: 'resp_zz10',
+      model: 'zz-model-1',
+      status: 'incomplete',
+      incomplete_details: { reason: 'content_filter' },
+      output: [{ type: 'message', id: 'msg_zz10', role: 'assistant', status: 'incomplete', content: [{ type: 'output_text', text: 'zz partial' }] }],
+      usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+    });
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const result: any = await adapter.complete(zzResponsesRequest as any);
+
+    expect(result.stopReason).toBe('refusal');
+  });
+});
