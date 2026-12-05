@@ -35,6 +35,12 @@ export type MembraneErrorType =
   | 'network'
   | 'timeout'
   | 'abort'
+  /**
+   * The provider refused the request on policy grounds and failed it, rather
+   * than answering with a refusal (`stopReason: 'refusal'`). Not retryable.
+   * When the provider sent a policy code (such as OpenAI's `cyber_policy`),
+   * `providerErrorCode` keeps it; `safetyError()` sets no code.
+   */
   | 'safety'
   | 'unsupported'
   | 'unknown';
