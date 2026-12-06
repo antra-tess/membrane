@@ -530,10 +530,11 @@ function retryAfterFromBody(root: Record<string, unknown>, errorNode: Record<str
       }
     }
   }
-  const millis = errorNode.retry_after_ms ?? root.retry_after_ms;
+  const millis = errorNode.retry_after_ms ?? root.retry_after_ms ?? errorNode.retryAfterMs;
   if (typeof millis === 'number' && Number.isFinite(millis)) return Math.round(millis);
   if (typeof millis === 'string' && /^\d+$/.test(millis.trim())) return Number(millis.trim());
-  return parseRetryDelayValue(errorNode.retry_after ?? root.retry_after ?? errorNode.retryAfter ?? root.retryAfter);
+  return parseRetryDelayValue(errorNode.retry_after ?? root.retry_after ?? errorNode.retryAfter ?? root.retryAfter
+    ?? errorNode.retryDelay ?? errorNode.retry_delay);
 }
 
 /**
@@ -589,7 +590,8 @@ export function extractProviderErrorFields(body: unknown): ProviderErrorFields {
     code: firstString(...[errorNode.code, errorNode.status, errorNode.type, root.__type, root.code]
       .filter(value => typeof value === 'string' && !/^\d+$/.test(value.trim())))
       ?? firstString(errorNode.code, errorNode.status, errorNode.type, root.__type, root.code),
-    ownCode: typeof errorNode.code === 'string' ? errorNode.code : undefined,
+    // A router's wrapper has a numeric code; the upstream body's own code is the one that counts.
+    ownCode: typeof errorNode.code === 'string' ? errorNode.code : upstream?.ownCode,
     param: firstString(errorNode.param),
     retryAfterMs: retryAfterFromBody(root, errorNode),
     reason: errorInfoReason(errorNode.details ?? root.details),
