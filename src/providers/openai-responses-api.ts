@@ -329,23 +329,42 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
           throw new Error('OpenAI Responses API stream error (response_failed): Response failed');
         } else if (event.type === 'error') {
           // The event's own `type` is the SSE event name ('error'), not a provider
-          // classification, so a flat event is rebuilt without it, keeping the six retry
-          // fields listed below. A nested one goes whole; beside its `error`, only
-          // `retry_after_ms`, `retry_after`, `retryAfter`, and a root `details[].retryDelay`
-          // when the nested `error` has no `details`, are read (errors.ts retryAfterFromBody).
+          // classification, so it is never passed on. The event has a nested error only when
+          // `error` is an object or a non-blank string (the split errors.ts makes); any other
+          // `error` (absent, null, '', '  ', true, 1) leaves it flat. A nested `error` goes on
+          // with only the root `message` and the root retry fields read beside it (errors.ts
+          // retryAfterFromBody), so the root `code` and `type` never become the code; a flat
+          // event is rebuilt with its code, message and six retry fields. Absent fields are
+          // left out, so rawError carries only what the event sent.
+          const present = (fields: Record<string, unknown>) =>
+            Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+          const nestedError =
+            (event.error !== null && typeof event.error === 'object') ||
+            (typeof event.error === 'string' && event.error.trim() !== '');
           throwOnStreamErrorFrame(
-            event.error ? event : {
-              error: {
-                code: event.code,
-                message: event.message ?? 'Streaming request failed',
-                retry_after: event.retry_after,
-                retryAfter: event.retryAfter,
-                retry_after_ms: event.retry_after_ms,
-                retryAfterMs: event.retryAfterMs,
-                retryDelay: event.retryDelay,
-                retry_delay: event.retry_delay,
-              },
-            },
+            nestedError
+              ? {
+                  error: event.error,
+                  ...present({
+                    message: event.message,
+                    retry_after_ms: event.retry_after_ms,
+                    retry_after: event.retry_after,
+                    retryAfter: event.retryAfter,
+                    details: event.details,
+                  }),
+                }
+              : {
+                  error: present({
+                    code: event.code,
+                    message: event.message ?? 'Streaming request failed',
+                    retry_after: event.retry_after,
+                    retryAfter: event.retryAfter,
+                    retry_after_ms: event.retry_after_ms,
+                    retryAfterMs: event.retryAfterMs,
+                    retryDelay: event.retryDelay,
+                    retry_delay: event.retry_delay,
+                  }),
+                },
             'OpenAI Responses API',
             responsesRequest
           );

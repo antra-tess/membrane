@@ -328,9 +328,10 @@ interface ProviderErrorFields {
   message?: string;
   code?: string;
   /**
-   * The error object's own `code`, verbatim, when it is a string. Unlike
-   * `code`, never falls back to `type` or `status`: a policy code counts only
-   * where the provider put it in `code`.
+   * The error object's own `code`, verbatim, when it is a string; when it is
+   * not (OpenRouter's numeric wrapper code), the `code` of the upstream body
+   * in `metadata.raw`. Unlike `code`, never falls back to `type` or `status`:
+   * a policy code counts only where a provider put it in `code`.
    */
   ownCode?: string;
   param?: string;

@@ -619,6 +619,79 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     expect(error.retryAfterMs).toBe(9000);
   });
 
+  it('never takes a Responses error event\'s own type or root code as the code when it has a nested error', async () => {
+    const stringError = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: 'zz request failed' }),
+    ]);
+    expect(stringError.providerErrorCode).toBeUndefined();
+    expect(stringError.message).toContain('zz request failed');
+
+    const rootCode = await responsesStreamError([
+      JSON.stringify({ type: 'error', code: 'cyber_policy', error: { message: 'zz nested failure' } }),
+    ]);
+    expect(rootCode.type).not.toBe('safety');
+    expect(rootCode.providerErrorCode).toBeUndefined();
+  });
+
+  it('treats a Responses error event as nested only when its error is an object or a non-blank string', async () => {
+    // A present but empty, blank or non-string, non-object `error` is no nested error: the event is flat.
+    for (const error of ['', '   ', true, 1]) {
+      const thrown = await responsesStreamError([
+        JSON.stringify({ type: 'error', error, code: 'cyber_policy', message: policyText }),
+      ]);
+      expectPolicyRefusal(thrown);
+    }
+  });
+
+  it('keeps a Responses error event\'s root message beside its nested error, but never its root code', async () => {
+    const credit = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: {}, message: 'Your credit balance is too low' }),
+    ]);
+    expect(credit.type).toBe('auth');
+    expect((credit.rawError as { message?: string }).message).toBe('Your credit balance is too low');
+
+    const withCode = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: {}, code: 'cyber_policy', message: 'zz root message' }),
+    ]);
+    expect(withCode.type).not.toBe('safety');
+    expect(withCode.providerErrorCode).toBeUndefined();
+    expect(Object.keys(withCode.rawError as object).sort()).toEqual(['error', 'message']);
+  });
+
+  it('reads each of the six retry field names on a flat Responses error event, and adds no undefined keys to rawError', async () => {
+    const cases: Array<[Record<string, unknown>, number]> = [
+      [{ retry_after: 2 }, 2000],
+      [{ retryAfter: 3 }, 3000],
+      [{ retry_after_ms: 4000 }, 4000],
+      [{ retryAfterMs: 5000 }, 5000],
+      [{ retryDelay: '6s' }, 6000],
+      [{ retry_delay: '7s' }, 7000],
+    ];
+    for (const [delay, expected] of cases) {
+      const error = await responsesStreamError([
+        JSON.stringify({ type: 'error', code: 'bio_policy', message: 'zz biological risk', ...delay }),
+      ]);
+      expectPolicyRefusal(error, 'bio_policy', 'zz biological risk');
+      expect(error.retryAfterMs).toBe(expected);
+    }
+
+    const plain = await responsesStreamError([
+      JSON.stringify({ type: 'error', code: 'bio_policy', message: 'zz biological risk' }),
+    ]);
+    expect(Object.keys((plain.rawError as { error: object }).error).sort()).toEqual(['code', 'message']);
+  });
+
+  it('matches a policy code exactly: a case variant or a longer code is not a policy refusal', async () => {
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    for (const code of ['CYBER_POLICY', 'cyber_policy_preview']) {
+      httpErrorStub(400, { error: { type: 'invalid_request_error', code, message: 'zz prompt rejected' } });
+      const thrown = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+      expect(thrown.type).toBe('invalid_request');
+      expect(thrown.providerErrorCode).toBe(code);
+    }
+  });
+
   it('leaves an HTTP 429 or 503 carrying cyber_policy to its status type', async () => {
     const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
     const body = { error: { type: 'invalid_request', code: 'cyber_policy', message: policyText, param: null } };
