@@ -327,6 +327,12 @@ export interface HttpErrorResponseLike {
 interface ProviderErrorFields {
   message?: string;
   code?: string;
+  /**
+   * The error object's own `code`, verbatim, when it is a string. Unlike
+   * `code`, never falls back to `type` or `status`: a policy code counts only
+   * where the provider put it in `code`.
+   */
+  ownCode?: string;
   param?: string;
   retryAfterMs?: number;
   /** google.rpc.ErrorInfo `reason` from `details[]`, e.g. `API_KEY_INVALID`. */
@@ -408,6 +414,19 @@ const SERVER_STATUS_PATTERN = /\b(500|502|503|504|529)\b/;
  */
 const AUTH_REASONS = new Set(['api_key_invalid', 'api_key_expired', 'access_token_expired']);
 const AUTH_CODES = new Set(['invalid_api_key', 'authentication_error', 'unauthenticated', 'permission_error', 'permission_denied']);
+
+/**
+ * Structured error codes by which a provider refuses a request on policy
+ * grounds rather than for its shape: typed `safety`, not retryable, with the
+ * code kept, whatever the HTTP status (OpenAI sends them in-band, in
+ * `response.failed` and `error` events, and as the body of a 400, or a 403
+ * for `misalignment_policy_violation`). Matched against the error object's
+ * own `code` only, exactly; never its `type` (OpenAI sends `invalid_request`
+ * there beside it) or its message. `invalid_prompt` and
+ * `content_policy_violation` are left out: OpenAI's own client groups them
+ * apart from these, as an invalid prompt rather than a policy block.
+ */
+const POLICY_REFUSAL_CODES = new Set(['cyber_policy', 'bio_policy', 'misalignment_policy_violation']);
 
 /**
  * Refusals of the account or its credential, not the request, as a 400 or
@@ -562,6 +581,7 @@ export function extractProviderErrorFields(body: unknown): ProviderErrorFields {
     code: firstString(...[errorNode.code, errorNode.status, errorNode.type, root.__type, root.code]
       .filter(value => typeof value === 'string' && !/^\d+$/.test(value.trim())))
       ?? firstString(errorNode.code, errorNode.status, errorNode.type, root.__type, root.code),
+    ownCode: typeof errorNode.code === 'string' ? errorNode.code : undefined,
     param: firstString(errorNode.param),
     retryAfterMs: retryAfterFromBody(root, errorNode),
     reason: errorInfoReason(errorNode.details ?? root.details),
@@ -688,8 +708,14 @@ export function errorFromProviderStatus(params: {
   const ownText = fields.message ?? (params.body === undefined ? params.message : undefined);
   const evidence = [ownText, fields.upstreamMessage].filter((text): text is string => !!text).join('\n');
 
-  const classification =
-    status !== undefined
+  // A policy code decides before the status does: a 400 or 403 carrying one
+  // is a policy block, not a malformed request or a credential failure.
+  const policyCode = fields.ownCode !== undefined && POLICY_REFUSAL_CODES.has(fields.ownCode)
+    ? fields.ownCode : undefined;
+  const classification: { type: MembraneErrorType; retryable: boolean; httpStatus?: number | undefined } =
+    policyCode !== undefined
+      ? { type: 'safety', retryable: false, httpStatus: status }
+      : status !== undefined
       ? { ...classifyByStatus(status, code, evidence, fields.reason, fields.terminalQuota), httpStatus: status }
       : classifyMessage(fields.upstreamMessage ? `${message}\n${fields.upstreamMessage}` : message, evidence);
   const retryAfterMs = params.retryAfterMs ?? fields.retryAfterMs
@@ -702,7 +728,7 @@ export function errorFromProviderStatus(params: {
     retryable: classification.retryable,
     retryAfterMs,
     httpStatus: classification.httpStatus,
-    providerErrorCode: code,
+    providerErrorCode: policyCode ?? code,
     rawError: params.rawError ?? params.body,
     rawRequest: params.rawRequest,
   });

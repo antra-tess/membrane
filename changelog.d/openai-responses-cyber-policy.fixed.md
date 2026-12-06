@@ -1,14 +1,20 @@
-- An OpenAI Responses API failure with the structured error code
-  `cyber_policy` is now typed `safety`, not retryable, with
-  `providerErrorCode: 'cyber_policy'`. This covers a `response.failed` event,
-  an `error` event (code at the top level or on its nested `error`), and a
-  non-streaming HTTP 200 body with that `error`. An HTTP 400 carrying the
-  code is still `invalid_request` (code kept). The check is in the stream-error
-  helper the OpenAI-style adapters share, so the same code on their error
-  frames is typed the same way. Before, `providerErrorCode` was already
-  `cyber_policy`, but the type was the generic `unknown`, which did not mark
-  it as a policy block. Only the `code` field counts, matched
-  exactly (a padded code does not count). The same text
-  in a message, or in a `type` field, changes nothing. Refusal content parts
-  and `incomplete_details.reason: content_filter` are still a
+- An OpenAI failure with one of the structured policy codes `cyber_policy`,
+  `bio_policy` or `misalignment_policy_violation` is now typed `safety`, not
+  retryable, with the code kept in `providerErrorCode`. This covers the body
+  of an HTTP 400 (or 403), which keeps its `httpStatus`, as well as a
+  `response.failed` event, an `error` event (code at the top level or on its
+  nested `error`), and a non-streaming HTTP 200 body with that `error`. The
+  check sits in the error builder that both the HTTP and the in-band paths
+  share, so the Chat Completions and OpenRouter adapters type these codes the
+  same way. Before, a 400 was `invalid_request`, a 403 was `auth`, and an
+  in-band failure was the generic `unknown`, none of which marked it as a
+  policy block. A stated retry delay is still reported. Only the error
+  object's own `code` field counts, matched exactly; the same text in a
+  message or a `type` field changes nothing. `invalid_prompt` and
+  `content_policy_violation` are not included, since OpenAI's own client
+  treats them as an invalid prompt rather than a policy block. Refusal content
+  parts and `incomplete_details.reason: content_filter` are still a
   `stopReason: 'refusal'` response, not an error.
+- **Consumers:** membrane now emits the `safety` error type itself (until now
+  only `safetyError()` could make one, and nothing called it), so `safety`
+  arms in error handling become live for these provider failures.

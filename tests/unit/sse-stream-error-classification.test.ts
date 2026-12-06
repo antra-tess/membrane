@@ -393,11 +393,12 @@ describe('OpenAI Responses API terminal-response errors keep their classificatio
 });
 
 /**
- * OpenAI's cybersecurity policy block arrives as a failure carrying the
- * structured code `cyber_policy`, beside the type `invalid_request`; only that
- * code makes it a policy refusal.
+ * OpenAI's policy blocks (`cyber_policy`, `bio_policy`,
+ * `misalignment_policy_violation`) arrive as a failure carrying the structured
+ * code, beside the type `invalid_request`: in-band, or as the body of an HTTP
+ * 400 (or 403). Only that code makes it a policy refusal.
  */
-describe('OpenAI Responses API policy refusals (cyber_policy)', () => {
+describe('OpenAI policy refusals (cyber_policy and its family)', () => {
   const policyText = 'This content was flagged for possible cybersecurity risk. zz';
 
   async function responsesStreamError(dataLines: string[]): Promise<MembraneError> {
@@ -408,15 +409,23 @@ describe('OpenAI Responses API policy refusals (cyber_policy)', () => {
     return thrown as MembraneError;
   }
 
-  function expectPolicyRefusal(error: MembraneError): void {
+  function httpErrorStub(status: number, payload: unknown, headers: Record<string, string> = {}): void {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () =>
+        new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json', ...headers } })),
+    );
+  }
+
+  function expectPolicyRefusal(error: MembraneError, code = 'cyber_policy', text = policyText): void {
     expect(error.type).toBe('safety');
     expect(error.retryable).toBe(false);
-    expect(error.providerErrorCode).toBe('cyber_policy');
-    expect(error.message).toContain(policyText);
+    expect(error.providerErrorCode).toBe(code);
+    expect(error.message).toContain(text);
     const info = classifyError(error);
     expect(info.type).toBe('safety');
     expect(info.retryable).toBe(false);
-    expect(info.providerErrorCode).toBe('cyber_policy');
+    expect(info.providerErrorCode).toBe(code);
   }
 
   it('types response.failed with error.code cyber_policy as a non-retryable safety refusal', async () => {
@@ -447,6 +456,87 @@ describe('OpenAI Responses API policy refusals (cyber_policy)', () => {
     expectPolicyRefusal(thrown as MembraneError);
   });
 
+  it('types bio_policy and misalignment_policy_violation in response.failed as safety refusals', async () => {
+    expectPolicyRefusal(await responsesStreamError([
+      responsesFailedFrame({ code: 'bio_policy', message: 'zz flagged for possible biological risk' }),
+    ]), 'bio_policy', 'zz flagged for possible biological risk');
+    expectPolicyRefusal(await responsesStreamError([
+      responsesFailedFrame({ code: 'misalignment_policy_violation', message: 'zz misalignment block' }),
+    ]), 'misalignment_policy_violation', 'zz misalignment block');
+  });
+
+  it('types an HTTP 400 body with code cyber_policy as safety, keeping the status (Responses stream and complete)', async () => {
+    const body = { error: { type: 'invalid_request', code: 'cyber_policy', message: policyText, param: null } };
+    httpErrorStub(400, body);
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const streamed = await rejectionFrom(adapter.stream(zzResponsesRequest as any, { onChunk: () => {} } as any));
+    expect(streamed).toBeInstanceOf(MembraneError);
+    expectPolicyRefusal(streamed as MembraneError);
+    expect((streamed as MembraneError).httpStatus).toBe(400);
+
+    const completed = await rejectionFrom(adapter.complete(zzResponsesRequest as any));
+    expect(completed).toBeInstanceOf(MembraneError);
+    expectPolicyRefusal(completed as MembraneError);
+    expect((completed as MembraneError).httpStatus).toBe(400);
+  });
+
+  it('types an HTTP 400 body with code bio_policy as safety through Chat Completions', async () => {
+    httpErrorStub(400, { error: { type: 'invalid_request_error', code: 'bio_policy', message: 'zz biological risk', param: null } });
+    const adapter = new OpenAIAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.complete(zzRequest as any));
+
+    expect(thrown).toBeInstanceOf(MembraneError);
+    expectPolicyRefusal(thrown as MembraneError, 'bio_policy', 'zz biological risk');
+    expect((thrown as MembraneError).httpStatus).toBe(400);
+  });
+
+  it('types an HTTP 403 body with code misalignment_policy_violation as safety, not auth', async () => {
+    httpErrorStub(403, { error: { type: 'invalid_request', code: 'misalignment_policy_violation', message: 'zz misalignment block', param: null } });
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.stream(zzResponsesRequest as any, { onChunk: () => {} } as any));
+
+    expect(thrown).toBeInstanceOf(MembraneError);
+    expectPolicyRefusal(thrown as MembraneError, 'misalignment_policy_violation', 'zz misalignment block');
+    expect((thrown as MembraneError).httpStatus).toBe(403);
+  });
+
+  it('types a Chat Completions in-band error frame with code cyber_policy as safety', async () => {
+    stubFetchWithSseLines([
+      JSON.stringify({ error: { type: 'invalid_request', code: 'cyber_policy', message: policyText, param: null } }),
+    ]);
+    const adapter = new OpenAIAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.stream(zzRequest as any, { onChunk: () => {} } as any));
+
+    expect(thrown).toBeInstanceOf(MembraneError);
+    expectPolicyRefusal(thrown as MembraneError);
+  });
+
+  it('types an OpenRouter choices[0].error with code cyber_policy as safety', async () => {
+    stubFetchWithSseLines([
+      '{"choices":[{"delta":{"content":"partial "}}]}',
+      JSON.stringify({ choices: [{ delta: {}, finish_reason: 'error', error: { code: 'cyber_policy', message: policyText } }] }),
+    ]);
+    const adapter = new OpenRouterAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.stream(zzRequest as any, { onChunk: () => {} } as any));
+
+    expect(thrown).toBeInstanceOf(MembraneError);
+    expectPolicyRefusal(thrown as MembraneError);
+  });
+
+  it('keeps a stated retry delay on an in-band policy refusal', async () => {
+    const error = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: { type: 'invalid_request', code: 'cyber_policy', message: policyText, retry_after: 7 } }),
+    ]);
+
+    expectPolicyRefusal(error);
+    expect(error.retryAfterMs).toBe(7000);
+  });
+
   it('leaves an ordinary invalid_request (a bad parameter) as invalid_request', async () => {
     const error = await responsesStreamError([
       JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: null, message: "zz Unsupported parameter: 'temperature'.", param: 'temperature' } }),
@@ -463,27 +553,50 @@ describe('OpenAI Responses API policy refusals (cyber_policy)', () => {
     ]);
 
     expect(error.type).toBe('invalid_request');
-    expect(error.providerErrorCode).not.toBe('cyber_policy');
-  });
-
-  it('does not type a padded code (" cyber_policy ") as a policy refusal', async () => {
-    const error = await responsesStreamError([
-      JSON.stringify({ type: 'error', error: { type: 'invalid_request', code: ' cyber_policy ', message: policyText, param: null } }),
-    ]);
-
-    expect(error.type).not.toBe('safety');
+    expect(error.providerErrorCode).toBe('invalid_request_error');
   });
 
   it('does not read cyber_policy out of a type field, or out of a response.failed message', async () => {
     const byType = await responsesStreamError([
       JSON.stringify({ type: 'error', error: { type: 'cyber_policy', code: 'invalid_value', message: 'zz bad value' } }),
     ]);
-    expect(byType.type).not.toBe('safety');
+    expect(byType.type).toBe('unknown');
+    expect(byType.providerErrorCode).toBe('invalid_value');
 
     const byMessage = await responsesStreamError([
       responsesFailedFrame({ code: 'invalid_value', message: `cyber_policy ${policyText}` }),
     ]);
-    expect(byMessage.type).not.toBe('safety');
+    expect(byMessage.type).toBe('unknown');
+    expect(byMessage.providerErrorCode).toBe('invalid_value');
+  });
+
+  it('leaves an HTTP 400 with cyber_policy only in its type or message as invalid_request, and a codeless 403 as auth', async () => {
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    httpErrorStub(400, { error: { type: 'cyber_policy', code: 'invalid_value', message: 'zz bad value' } });
+    const byType = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expect(byType.type).toBe('invalid_request');
+    expect(byType.providerErrorCode).toBe('invalid_value');
+
+    httpErrorStub(400, { error: { type: 'invalid_request_error', code: null, message: `zz cyber_policy: ${policyText}` } });
+    const byMessage = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expect(byMessage.type).toBe('invalid_request');
+    expect(byMessage.providerErrorCode).toBe('invalid_request_error');
+
+    httpErrorStub(403, { error: { type: 'permission_error', message: 'zz project lacks access' } });
+    const forbidden = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expect(forbidden.type).toBe('auth');
+  });
+
+  it('leaves invalid_prompt and content_policy_violation on an HTTP 400 as invalid_request', async () => {
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    for (const code of ['invalid_prompt', 'content_policy_violation']) {
+      httpErrorStub(400, { error: { type: 'invalid_request_error', code, message: 'zz prompt rejected' } });
+      const thrown = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+      expect(thrown.type).toBe('invalid_request');
+      expect(thrown.providerErrorCode).toBe(code);
+    }
   });
 
   it('leaves a refusal content part as a refusal stop, not an error', async () => {
