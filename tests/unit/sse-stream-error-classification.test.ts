@@ -537,6 +537,44 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     expect(error.retryAfterMs).toBe(7000);
   });
 
+  it('keeps a stated retry delay on a flat Responses error event carrying a policy code', async () => {
+    const error = await responsesStreamError([
+      JSON.stringify({ type: 'error', code: 'bio_policy', message: 'zz biological risk', retry_after: 9 }),
+    ]);
+
+    expectPolicyRefusal(error, 'bio_policy', 'zz biological risk');
+    expect(error.retryAfterMs).toBe(9000);
+  });
+
+  it('leaves an HTTP 429 or 503 carrying cyber_policy to its status type', async () => {
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+    const body = { error: { type: 'invalid_request', code: 'cyber_policy', message: policyText, param: null } };
+
+    httpErrorStub(429, body);
+    const limited = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expect(limited).toBeInstanceOf(MembraneError);
+    expect(limited.type).toBe('rate_limit');
+    expect(limited.retryable).toBe(true);
+    expect(limited.httpStatus).toBe(429);
+
+    httpErrorStub(503, body);
+    const unavailable = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expect(unavailable).toBeInstanceOf(MembraneError);
+    expect(unavailable.type).toBe('server');
+    expect(unavailable.retryable).toBe(true);
+    expect(unavailable.httpStatus).toBe(503);
+  });
+
+  it('leaves an HTTP 403 carrying cyber_policy (not misalignment_policy_violation) as auth', async () => {
+    httpErrorStub(403, { error: { type: 'invalid_request', code: 'cyber_policy', message: policyText, param: null } });
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+
+    expect(thrown.type).toBe('auth');
+    expect(thrown.httpStatus).toBe(403);
+  });
+
   it('leaves an ordinary invalid_request (a bad parameter) as invalid_request', async () => {
     const error = await responsesStreamError([
       JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: null, message: "zz Unsupported parameter: 'temperature'.", param: 'temperature' } }),

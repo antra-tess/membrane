@@ -119,6 +119,7 @@ export function throwOnStreamErrorFrame(
     retryAfterMs: readFrameRetryAfterMs(fields),
     rawError: parsed,
     rawRequest,
+    inBand: true,
   });
 }
 

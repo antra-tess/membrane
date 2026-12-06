@@ -418,15 +418,23 @@ const AUTH_CODES = new Set(['invalid_api_key', 'authentication_error', 'unauthen
 /**
  * Structured error codes by which a provider refuses a request on policy
  * grounds rather than for its shape: typed `safety`, not retryable, with the
- * code kept, whatever the HTTP status (OpenAI sends them in-band, in
- * `response.failed` and `error` events, and as the body of a 400, or a 403
- * for `misalignment_policy_violation`). Matched against the error object's
+ * code kept (OpenAI sends them in-band, in `response.failed` and `error`
+ * events, and as the body of a 400, or a 403 for
+ * `misalignment_policy_violation`; on any other HTTP status the status
+ * decides). Matched against the error object's
  * own `code` only, exactly; never its `type` (OpenAI sends `invalid_request`
  * there beside it) or its message. `invalid_prompt` and
- * `content_policy_violation` are left out: OpenAI's own client groups them
- * apart from these, as an invalid prompt rather than a policy block.
+ * `content_policy_violation` are left out: they are not part of the
+ * policy-refusal code family handled here, and keep the existing
+ * classification.
  */
 const POLICY_REFUSAL_CODES = new Set(['cyber_policy', 'bio_policy', 'misalignment_policy_violation']);
+
+/** On HTTP, OpenAI's client reads the policy codes on a 400, and `misalignment_policy_violation` on a 403 too. */
+function policyCodeApplies(code: string, httpStatus: number | undefined): boolean {
+  return httpStatus === undefined || httpStatus === 400
+    || (httpStatus === 403 && code === 'misalignment_policy_violation');
+}
 
 /**
  * Refusals of the account or its credential, not the request, as a 400 or
@@ -692,6 +700,8 @@ export function errorFromProviderStatus(params: {
   code?: string | undefined;
   rawError?: unknown;
   rawRequest?: unknown;
+  /** The failure came in-band (a stream frame or a 2xx body), so `status` is not an HTTP response status. */
+  inBand?: boolean | undefined;
 }): MembraneError {
   const fields = extractProviderErrorFields(params.body);
   const code = fields.code ?? params.code;
@@ -708,9 +718,12 @@ export function errorFromProviderStatus(params: {
   const ownText = fields.message ?? (params.body === undefined ? params.message : undefined);
   const evidence = [ownText, fields.upstreamMessage].filter((text): text is string => !!text).join('\n');
 
-  // A policy code decides before the status does: a 400 or 403 carrying one
-  // is a policy block, not a malformed request or a credential failure.
+  // A policy code decides before the status does, but on HTTP only where
+  // OpenAI's own client reads it: a 400, or a 403 for
+  // misalignment_policy_violation. A 429, 5xx or other status carrying one
+  // keeps its status classification. In-band, the code always decides.
   const policyCode = fields.ownCode !== undefined && POLICY_REFUSAL_CODES.has(fields.ownCode)
+    && policyCodeApplies(fields.ownCode, params.inBand ? undefined : params.status)
     ? fields.ownCode : undefined;
   const classification: { type: MembraneErrorType; retryable: boolean; httpStatus?: number | undefined } =
     policyCode !== undefined

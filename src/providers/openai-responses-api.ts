@@ -328,9 +328,21 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
           throwOnStreamErrorFrame(failed, 'OpenAI Responses API', responsesRequest);
           throw new Error('OpenAI Responses API stream error (response_failed): Response failed');
         } else if (event.type === 'error') {
-          // The event's own `type` is the SSE event name ('error'), not a provider classification.
+          // The event's own `type` is the SSE event name ('error'), not a provider
+          // classification, so a flat event is rebuilt without it, keeping any retry delay.
           throwOnStreamErrorFrame(
-            { error: event.error ?? { code: event.code, message: event.message ?? 'Streaming request failed' } },
+            {
+              error: event.error ?? {
+                code: event.code,
+                message: event.message ?? 'Streaming request failed',
+                retry_after: event.retry_after,
+                retryAfter: event.retryAfter,
+                retry_after_ms: event.retry_after_ms,
+                retryAfterMs: event.retryAfterMs,
+                retryDelay: event.retryDelay,
+                retry_delay: event.retry_delay,
+              },
+            },
             'OpenAI Responses API',
             responsesRequest
           );
