@@ -572,13 +572,19 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     expect(error.retryAfterMs).toBe(9000);
   });
 
-  it('keeps a retryAfterMs from an HTTP policy body, and prefers a Retry-After header to a body delay', async () => {
+  it('keeps a retry_after_ms from an HTTP policy body, and prefers a Retry-After header to a body delay', async () => {
     const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
 
-    httpErrorStub(400, { error: { code: 'cyber_policy', message: policyText, retryAfterMs: 1500 } });
+    httpErrorStub(400, { error: { code: 'cyber_policy', message: policyText, retry_after_ms: 1500 } });
     const fromBody = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
     expectPolicyRefusal(fromBody);
     expect(fromBody.retryAfterMs).toBe(1500);
+
+    // As on main, an HTTP body's error-object retryAfterMs is not read.
+    httpErrorStub(400, { error: { code: 'cyber_policy', message: policyText, retryAfterMs: 1500 } });
+    const camel = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expectPolicyRefusal(camel);
+    expect(camel.retryAfterMs).toBeUndefined();
 
     httpErrorStub(400, { error: { code: 'cyber_policy', message: policyText, retry_after: 9 } }, { 'Retry-After': '3' });
     const fromHeader = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
@@ -648,6 +654,7 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
       JSON.stringify({ type: 'error', error: {}, message: 'Your credit balance is too low' }),
     ]);
     expect(credit.type).toBe('auth');
+    expect(credit.message).toContain('Your credit balance is too low');
     expect((credit.rawError as { message?: string }).message).toBe('Your credit balance is too low');
 
     const withCode = await responsesStreamError([
@@ -679,6 +686,46 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
       JSON.stringify({ type: 'error', code: 'bio_policy', message: 'zz biological risk' }),
     ]);
     expect(Object.keys((plain.rawError as { error: object }).error).sort()).toEqual(['code', 'message']);
+  });
+
+  it('reads a flat Responses error event\'s details[].retryDelay', async () => {
+    const error = await responsesStreamError([
+      JSON.stringify({ type: 'error', code: 'bio_policy', message: 'zz biological risk', details: [{ retryDelay: '90s' }] }),
+    ]);
+    expectPolicyRefusal(error, 'bio_policy', 'zz biological risk');
+    expect(error.retryAfterMs).toBe(90000);
+  });
+
+  it('reads no retryAfterMs, retryDelay or retry_delay on an HTTP body\'s error object, as on main', async () => {
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    for (const delay of [{ retryAfterMs: 1000 }, { retryDelay: '21s' }, { retry_delay: 23 }]) {
+      httpErrorStub(429, { error: { type: 'rate_limit_error', message: 'zz slow down', ...delay } });
+      const thrown = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+      expect(thrown.type).toBe('rate_limit');
+      expect(thrown.retryAfterMs).toBeUndefined();
+
+      httpErrorStub(429, { retry_after: 90, error: { type: 'rate_limit_error', message: 'zz slow down', ...delay } });
+      const withRoot = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+      expect(withRoot.retryAfterMs).toBe(90000);
+    }
+  });
+
+  it('keeps main\'s prose delay on an HTTP 429 whose error object also carries retryAfterMs', async () => {
+    httpErrorStub(429, { error: { message: 'Please retry after 90 seconds.', retryAfterMs: 1000 } });
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expect(thrown.type).toBe('rate_limit');
+    expect(thrown.retryAfterMs).toBe(90000);
+  });
+
+  it('types an HTTP 400 policy code as safety even when its message reads as an account refusal', async () => {
+    httpErrorStub(400, { error: { type: 'invalid_request_error', code: 'cyber_policy', message: 'Your credit balance is too low' } });
+    const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
+
+    const thrown = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
+    expectPolicyRefusal(thrown, 'cyber_policy', 'Your credit balance is too low');
   });
 
   it('matches a policy code exactly: a case variant or a longer code is not a policy refusal', async () => {

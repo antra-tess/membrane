@@ -333,9 +333,11 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
           // `error` is an object or a non-blank string (the split errors.ts makes); any other
           // `error` (absent, null, '', '  ', true, 1) leaves it flat. A nested `error` goes on
           // with only the root `message` and the root retry fields read beside it (errors.ts
-          // retryAfterFromBody), so the root `code` and `type` never become the code; a flat
-          // event is rebuilt with its code, message and six retry fields. Absent fields are
-          // left out, so rawError carries only what the event sent.
+          // retryAfterFromBody, unchanged from main and shared with HTTP), so the root `code` and
+          // `type` never become the code; a flat event is rebuilt as an `error` object from its
+          // code, message, six retry fields (read by utils.ts readFrameRetryAfterMs, an in-band
+          // reader only) and `details`. Absent fields are left out; the one value the event did
+          // not send is the default message a flat event gets when it has none.
           const present = (fields: Record<string, unknown>) =>
             Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
           const nestedError =
@@ -363,6 +365,7 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
                     retryAfterMs: event.retryAfterMs,
                     retryDelay: event.retryDelay,
                     retry_delay: event.retry_delay,
+                    details: event.details,
                   }),
                 },
             'OpenAI Responses API',

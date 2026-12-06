@@ -37,7 +37,10 @@ export type MembraneErrorType =
   | 'abort'
   /**
    * The provider refused the request on policy grounds and failed it, rather
-   * than answering with a refusal (`stopReason: 'refusal'`). Not retryable.
+   * than answering with a refusal (`stopReason: 'refusal'`). Not retryable,
+   * except where an adapter applies the provider's own retry advice on top:
+   * the Anthropic adapter's `x-should-retry: true` override makes any type
+   * retryable, this one included.
    * When the provider sent a policy code (such as OpenAI's `cyber_policy`),
    * `providerErrorCode` keeps it; `safetyError()` sets no code.
    */
@@ -418,8 +421,9 @@ const AUTH_CODES = new Set(['invalid_api_key', 'authentication_error', 'unauthen
 
 /**
  * Structured error codes by which a provider refuses a request on policy
- * grounds rather than for its shape: typed `safety`, not retryable, with the
- * code kept (OpenAI sends them in-band, in `response.failed` and `error`
+ * grounds rather than for its shape: typed `safety`, not retryable (unless an
+ * adapter's own override applies, such as the Anthropic adapter's
+ * `x-should-retry: true`), with the code kept (OpenAI sends them in-band, in `response.failed` and `error`
  * events, and as the body of a 400, or a 403 for
  * `misalignment_policy_violation`; on any other HTTP status the status
  * decides). Matched against the error object's
@@ -531,11 +535,10 @@ function retryAfterFromBody(root: Record<string, unknown>, errorNode: Record<str
       }
     }
   }
-  const millis = errorNode.retry_after_ms ?? root.retry_after_ms ?? errorNode.retryAfterMs;
+  const millis = errorNode.retry_after_ms ?? root.retry_after_ms;
   if (typeof millis === 'number' && Number.isFinite(millis)) return Math.round(millis);
   if (typeof millis === 'string' && /^\d+$/.test(millis.trim())) return Number(millis.trim());
-  return parseRetryDelayValue(errorNode.retry_after ?? root.retry_after ?? errorNode.retryAfter ?? root.retryAfter
-    ?? errorNode.retryDelay ?? errorNode.retry_delay);
+  return parseRetryDelayValue(errorNode.retry_after ?? root.retry_after ?? errorNode.retryAfter ?? root.retryAfter);
 }
 
 /**
