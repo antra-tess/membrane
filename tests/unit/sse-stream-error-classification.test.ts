@@ -580,7 +580,7 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     expectPolicyRefusal(fromBody);
     expect(fromBody.retryAfterMs).toBe(1500);
 
-    // As on main, an HTTP body's error-object retryAfterMs is not read.
+    // An HTTP body's error-object retryAfterMs is not read.
     httpErrorStub(400, { error: { code: 'cyber_policy', message: policyText, retryAfterMs: 1500 } });
     const camel = await rejectionFrom(adapter.complete(zzResponsesRequest as any)) as MembraneError;
     expectPolicyRefusal(camel);
@@ -635,13 +635,13 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     const rootCode = await responsesStreamError([
       JSON.stringify({ type: 'error', code: 'cyber_policy', error: { message: 'zz nested failure' } }),
     ]);
-    expect(rootCode.type).not.toBe('safety');
+    expect(rootCode.type).toBe('unknown');
     expect(rootCode.providerErrorCode).toBeUndefined();
   });
 
   it('treats a Responses error event as nested only when its error is an object or a non-blank string', async () => {
     // A present but empty, blank or non-string, non-object `error` is no nested error: the event is flat.
-    for (const error of ['', '   ', true, 1]) {
+    for (const error of ['', '   ', false, 0, true, 1]) {
       const thrown = await responsesStreamError([
         JSON.stringify({ type: 'error', error, code: 'cyber_policy', message: policyText }),
       ]);
@@ -660,9 +660,31 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     const withCode = await responsesStreamError([
       JSON.stringify({ type: 'error', error: {}, code: 'cyber_policy', message: 'zz root message' }),
     ]);
-    expect(withCode.type).not.toBe('safety');
+    expect(withCode.type).toBe('unknown');
     expect(withCode.providerErrorCode).toBeUndefined();
     expect(Object.keys(withCode.rawError as object).sort()).toEqual(['error', 'message']);
+  });
+
+  it('reads no root message beside the error object of a Chat Completions or OpenRouter frame', async () => {
+    // Only a Responses `error` event forwards its root `message` onto its nested error, so on
+    // these adapters "rate limit exceeded" at the root neither describes nor types the error.
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ error: {}, message: 'rate limit exceeded' }, 'unknown'],
+      [{ error: { Message: 'Your credit balance is too low' }, message: 'rate limit exceeded' }, 'auth'],
+      [{ error: { detail: 'zz request failed' }, message: 'rate limit exceeded' }, 'unknown'],
+    ];
+    const adapters = [() => new OpenAIAdapter({ apiKey: 'zz-key' }), () => new OpenRouterAdapter({ apiKey: 'zz-key' })];
+    for (const makeAdapter of adapters) {
+      for (const [frame, type] of cases) {
+        stubFetchWithSseLines([JSON.stringify(frame)]);
+        const thrown = await rejectionFrom(makeAdapter().stream(zzRequest as any, { onChunk: () => {} } as any)) as MembraneError;
+        expect(thrown).toBeInstanceOf(MembraneError);
+        expect(thrown.type).toBe(type);
+        expect(thrown.retryable).toBe(false);
+        expect(thrown.retryAfterMs).toBeUndefined();
+        expect(thrown.message).not.toContain('rate limit exceeded');
+      }
+    }
   });
 
   it('reads each of the six retry field names on a flat Responses error event, and adds no undefined keys to rawError', async () => {
@@ -696,7 +718,7 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     expect(error.retryAfterMs).toBe(90000);
   });
 
-  it('reads no retryAfterMs, retryDelay or retry_delay on an HTTP body\'s error object, as on main', async () => {
+  it('does not read retryAfterMs, retryDelay or retry_delay from a non-2xx HTTP body\'s error object', async () => {
     const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
 
     for (const delay of [{ retryAfterMs: 1000 }, { retryDelay: '21s' }, { retry_delay: 23 }]) {
@@ -711,7 +733,7 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     }
   });
 
-  it('keeps main\'s prose delay on an HTTP 429 whose error object also carries retryAfterMs', async () => {
+  it('takes an HTTP 429\'s prose "retry after N seconds" delay over its error object\'s retryAfterMs', async () => {
     httpErrorStub(429, { error: { message: 'Please retry after 90 seconds.', retryAfterMs: 1000 } });
     const adapter = new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key' });
 

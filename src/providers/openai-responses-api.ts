@@ -333,8 +333,9 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
           // `error` is an object or a non-blank string (the split errors.ts makes); any other
           // `error` (absent, null, '', '  ', true, 1) leaves it flat. A nested `error` goes on
           // with only the root `message` and the root retry fields read beside it (errors.ts
-          // retryAfterFromBody, unchanged from main and shared with HTTP), so the root `code` and
-          // `type` never become the code; a flat event is rebuilt as an `error` object from its
+          // retryAfterFromBody, shared with HTTP), so the root `code` and `type` never become the
+          // code; a nested error object with no message of its own takes the root `message`, which
+          // then describes and types the error. A flat event is rebuilt as an `error` object from its
           // code, message, six retry fields (read by utils.ts readFrameRetryAfterMs, an in-band
           // reader only) and `details`. Absent fields are left out; the one value the event did
           // not send is the default message a flat event gets when it has none.
@@ -343,10 +344,14 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
           const nestedError =
             (event.error !== null && typeof event.error === 'object') ||
             (typeof event.error === 'string' && event.error.trim() !== '');
+          const nestedNeedsRootMessage =
+            event.error !== null && typeof event.error === 'object' && !Array.isArray(event.error) &&
+            !(typeof event.error.message === 'string' && event.error.message !== '') &&
+            typeof event.message === 'string' && event.message !== '';
           throwOnStreamErrorFrame(
             nestedError
               ? {
-                  error: event.error,
+                  error: nestedNeedsRootMessage ? { ...event.error, message: event.message } : event.error,
                   ...present({
                     message: event.message,
                     retry_after_ms: event.retry_after_ms,

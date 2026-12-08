@@ -93,13 +93,9 @@ export function throwOnStreamErrorFrame(
   const httpStatus = [fields.status, fields.code].map(value => readNumericField(value))
     .find(value => value !== undefined && Number.isInteger(value) && value >= 400 && value <= 599);
   const tokens = readFrameClassificationTokens(fields);
-  // An error object with no message of its own falls back to the frame's root `message`
-  // (a Responses `error` event forwards it beside a nested `error`).
-  const rootMessage = topLevelError && typeof streamError === 'object' ? (parsed as { message?: unknown }).message : undefined;
   const providerMessage =
     !streamError ? 'the provider ended the response with finish_reason "error" and sent no error object saying why'
     : typeof fields.message === 'string' && fields.message !== '' ? fields.message
-    : typeof rootMessage === 'string' && rootMessage !== '' ? rootMessage
     : JSON.stringify(streamError);
 
   const description =

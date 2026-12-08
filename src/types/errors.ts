@@ -525,6 +525,16 @@ function parseRetryDelayValue(value: unknown): number | undefined {
   return seconds?.[1] ? Math.round(parseFloat(seconds[1]) * 1000) : undefined;
 }
 
+/**
+ * The body positions a retry delay is read from, HTTP and in-band alike, in
+ * this order: `details[].retryDelay` (error object's, else the root's), then
+ * `retry_after_ms`, then `retry_after` or `retryAfter`, each on the error
+ * object before the root. `retryAfterMs`, `retry_delay`, a bare `retryDelay`
+ * and anything inside OpenRouter's `metadata.raw` are not read here; an
+ * in-band frame's error object is also read for six names by
+ * `readFrameRetryAfterMs` (providers/utils.ts), which wins over this. A
+ * `Retry-After` header wins over both.
+ */
 function retryAfterFromBody(root: Record<string, unknown>, errorNode: Record<string, unknown>): number | undefined {
   const details = errorNode.details ?? root.details;
   if (Array.isArray(details)) {
