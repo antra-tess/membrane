@@ -75,12 +75,16 @@ function frameTokensMatch(tokens: string[], needles: string[]): boolean {
  * top level beside `finish_reason: "error"`, and a non-streaming generation
  * failure with the `error` object on its choice, beside that finish reason
  * and the partial content.
+ *
+ * `rawError` defaults to `parsed`; a caller that rebuilds the frame for
+ * classification passes the frame as the provider sent it.
  */
 export function throwOnStreamErrorFrame(
   parsed: unknown,
   providerLabel: string,
   rawRequest?: unknown,
-  errorNoun: string = 'stream error'
+  errorNoun: string = 'stream error',
+  rawError: unknown = parsed
 ): void {
   if (typeof parsed !== 'object' || parsed === null) return;
   const choice = (parsed as { choices?: Array<{ finish_reason?: unknown; error?: unknown } | null> }).choices?.[0];
@@ -117,7 +121,7 @@ export function throwOnStreamErrorFrame(
     body: !streamError ? undefined : topLevelError ? parsed : { error: streamError },
     message: description,
     retryAfterMs: readFrameRetryAfterMs(fields),
-    rawError: parsed,
+    rawError,
     rawRequest,
     inBand: true,
   });

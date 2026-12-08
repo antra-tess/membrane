@@ -629,6 +629,7 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     const stringError = await responsesStreamError([
       JSON.stringify({ type: 'error', error: 'zz request failed' }),
     ]);
+    expect(stringError.type).toBe('unknown');
     expect(stringError.providerErrorCode).toBeUndefined();
     expect(stringError.message).toContain('zz request failed');
 
@@ -665,7 +666,37 @@ describe('OpenAI policy refusals (cyber_policy and its family)', () => {
     expect(Object.keys(withCode.rawError as object).sort()).toEqual(['error', 'message']);
   });
 
-  it('reads no root message beside the error object of a Chat Completions or OpenRouter frame', async () => {
+  it('uses a Responses error event\'s root message only when its nested error has no text of its own', async () => {
+    // The nested error's own text (`message`, `Message`, `detail`, or a string `error`) describes and
+    // types the error; a generic root message beside it changes neither.
+    const credit = 'Your credit balance is too low';
+    for (const error of [{ Message: credit }, { detail: credit }, credit]) {
+      const thrown = await responsesStreamError([
+        JSON.stringify({ type: 'error', error, message: 'zz request failed' }),
+      ]);
+      expect(thrown.type).toBe('auth');
+      expect(thrown.retryable).toBe(false);
+      expect(thrown.message).toContain(credit);
+      expect(thrown.message).not.toContain('zz request failed');
+    }
+    // Nor does a root account refusal retype a string error's own text.
+    const rootCredit = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: 'zz request failed', message: credit }),
+    ]);
+    expect(rootCredit.type).toBe('unknown');
+    expect(rootCredit.message).not.toContain(credit);
+  });
+
+  it('keeps a Responses error event\'s nested error unchanged in rawError when the root message describes it', async () => {
+    const thrown = await responsesStreamError([
+      JSON.stringify({ type: 'error', error: { param: 'zz' }, message: 'Your credit balance is too low' }),
+    ]);
+    expect(thrown.type).toBe('auth');
+    expect(thrown.message).toContain('Your credit balance is too low');
+    expect(thrown.rawError).toEqual({ error: { param: 'zz' }, message: 'Your credit balance is too low' });
+  });
+
+  it('does not describe or rate-limit a Chat Completions or OpenRouter frame\'s error object by its root message', async () => {
     // Only a Responses `error` event forwards its root `message` onto its nested error, so on
     // these adapters "rate limit exceeded" at the root neither describes nor types the error.
     const cases: Array<[Record<string, unknown>, string]> = [
