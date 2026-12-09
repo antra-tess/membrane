@@ -480,9 +480,10 @@ export interface YieldingStreamOptions {
    * content (it need not be valid JSON on its own). Needs emitTokens. Native
    * tool mode with the Anthropic adapter only.
    *
-   * Unless the request turns on Anthropic's fine-grained tool streaming,
-   * which membrane doesn't do on its own (a caller's headers or
-   * `providerParams` can), the API buffers and validates each parameter's
+   * Unless the request turns on Anthropic's fine-grained tool streaming (a
+   * tool's `ToolDefinition.eagerInputStreaming` does for that tool; a
+   * caller's headers or `providerParams` can for every tool), the API
+   * buffers and validates each parameter's
    * value and sends it once it's complete. With it on, the API sends input
    * unvalidated, and when the Anthropic SDK can't parse a call's streamed
    * input, the stream ends with an 'error' event and no 'tool-calls'.

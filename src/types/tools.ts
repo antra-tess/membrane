@@ -34,6 +34,20 @@ export interface ToolDefinition {
     definitions?: Record<string, ToolParameter>;
     $defs?: Record<string, ToolParameter>;
   };
+  /**
+   * Ask the provider to send this tool's arguments as the model writes them,
+   * instead of holding each parameter's value until it is complete: native
+   * tool mode sends the tool with Anthropic's `eager_input_streaming: true`
+   * (fine-grained tool streaming). With `emitToolInputDeltas`, the call's
+   * fragments then arrive while a long argument is still being written.
+   *
+   * The API doesn't validate input it streams this way, so a call's
+   * arguments can come out as invalid JSON (see `emitToolInputDeltas`).
+   * The Anthropic and Bedrock adapters send the field; the OpenAI-family and
+   * Gemini adapters build their own tool shape and leave it out. A tool
+   * defined mid-conversation (`defineTools`) is sent without it.
+   */
+  eagerInputStreaming?: boolean;
 }
 
 export interface ToolCall {
