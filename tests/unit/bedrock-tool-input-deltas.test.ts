@@ -34,18 +34,32 @@ const end = (stop_reason: string) => [
   chunkFrame({ type: 'message_stop' }),
 ];
 
-/** One scripted response per provider call, and the request bodies sent. */
-function scriptedBedrock(rounds: Uint8Array[][]) {
+/** One scripted response per provider call, and the request bodies sent. A
+ *  round may be a body of its own, for a response that arrives in parts. */
+function scriptedBedrock(rounds: Array<Uint8Array[] | ReadableStream<Uint8Array>>) {
   const sent: any[] = [];
   let call = 0;
   vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: { body?: string }) => {
     sent.push(JSON.parse(String(init?.body ?? '{}')));
-    const frames = rounds[call++];
-    if (!frames) throw new Error(`unscripted provider call ${call}`);
-    return { ok: true, status: 200, body: streamBody(frames) };
+    const round = rounds[call++];
+    if (!round) throw new Error(`unscripted provider call ${call}`);
+    return { ok: true, status: 200, body: Array.isArray(round) ? streamBody(round) : round };
   }));
   const adapter = new BedrockAdapter({ accessKeyId: 'zz-key', secretAccessKey: 'zz-secret', region: 'us-east-1' });
   return { adapter, sent };
+}
+
+/** A body that sends `head`, then nothing until `rest` settles, then `tail`. */
+function heldBody(head: Uint8Array[], rest: Promise<void>, tail: Uint8Array[]): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      for (const frame of head) controller.enqueue(frame);
+      void rest.then(() => {
+        for (const frame of tail) controller.enqueue(frame);
+        controller.close();
+      });
+    },
+  });
 }
 
 describe('Bedrock tool input deltas', () => {
@@ -58,6 +72,48 @@ describe('Bedrock tool input deltas', () => {
     );
     expect(seen).toEqual(FRAGMENTS.map((fragment) => [1, fragment]));
     expect((result.content as Array<{ type: string; input?: unknown }>).find((block) => block.type === 'tool_use')?.input).toEqual(SAID);
+  });
+
+  it("reports none of a server tool's block, whose input this adapter doesn't parse", async () => {
+    const serverTool = [
+      chunkFrame({ type: 'content_block_start', index: 0, content_block: { type: 'server_tool_use', id: 'srvtoolu_zz_1', name: 'web_search', input: {} } }),
+      chunkFrame({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query": "zz"}' } }),
+      chunkFrame({ type: 'content_block_stop', index: 0 }),
+    ];
+    const { adapter } = scriptedBedrock([[start, ...serverTool, ...tool(1, FRAGMENTS), ...end('tool_use')]]);
+    const seen: Array<[number, string]> = [];
+    await adapter.stream(
+      { model: MODEL, messages: [{ role: 'user', content: 'zz go' }], maxTokens: 64 } as any,
+      { onChunk: () => {}, onToolInputDelta: (index: number, fragment: string) => { seen.push([index, fragment]); } } as any,
+    );
+    expect(seen).toEqual(FRAGMENTS.map((fragment) => [1, fragment]));
+  });
+
+  it('reports a fragment while the rest of the response has not arrived', async () => {
+    // The body sends the call's first two fragments and then nothing, until
+    // the consumer has been handed a fragment: an adapter that kept them back
+    // for the end of the response would never get there.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    const call = tool(1, FRAGMENTS);
+    const head = [start, ...text(0, 'zz pre'), ...call.slice(0, 3)];
+    const tail = [...call.slice(3), ...end('tool_use')];
+    const { adapter } = scriptedBedrock([heldBody(head, released, tail)]);
+    const seen: string[] = [];
+    let beforeTheRest = 0;
+    const result = await adapter.stream(
+      { model: MODEL, messages: [{ role: 'user', content: 'zz go' }], maxTokens: 64 } as any,
+      {
+        onChunk: () => {},
+        onToolInputDelta: (_index: number, fragment: string) => {
+          seen.push(fragment);
+          if (seen.length === 2) { beforeTheRest = seen.length; release(); }
+        },
+      } as any,
+    );
+    expect(beforeTheRest).toBe(2);
+    expect(seen).toEqual(FRAGMENTS);
+    expect(result.stopReason).toBe('tool_use');
   });
 
   it('streams them as tokens under emitToolInputDeltas, before the call, and sends the eager flag', async () => {

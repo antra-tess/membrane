@@ -788,7 +788,9 @@ export class BedrockAdapter implements ProviderAdapter {
                   if (blk) {
                     blk.partialJson = (blk.partialJson ?? '') + partialJson;
                   }
-                  if (typeof partialJson === 'string' && partialJson && isToolCallBlock(blk)) {
+                  // A tool_use block only: the one kind whose input this
+                  // adapter parses into the block it then reports.
+                  if (typeof partialJson === 'string' && partialJson && blk?.type === 'tool_use') {
                     callbacks.onToolInputDelta?.(currentBlockIndex, partialJson);
                   }
                 }

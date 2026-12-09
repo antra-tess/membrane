@@ -480,13 +480,18 @@ export interface YieldingStreamOptions {
    * content (it need not be valid JSON on its own). Needs emitTokens. Native
    * tool mode with the Anthropic or Bedrock adapter only.
    *
-   * Unless the request turns on Anthropic's fine-grained tool streaming (a
-   * tool's `ToolDefinition.eagerInputStreaming` does for that tool; a
-   * caller's headers or `providerParams` can for every tool), the API
-   * buffers and validates each parameter's
-   * value and sends it once it's complete. With it on, the API sends input
-   * unvalidated, and when the Anthropic SDK can't parse a call's streamed
-   * input, the stream ends with an 'error' event and no 'tool-calls'.
+   * Unless the request turns on Anthropic's fine-grained tool streaming,
+   * the API buffers and validates each parameter's value and sends it once
+   * it's complete. A tool's `ToolDefinition.eagerInputStreaming` turns it on
+   * for that tool. For every tool at once, a caller can with the beta header
+   * on the Anthropic adapter, or on Bedrock, which takes no beta headers,
+   * with the `anthropic_beta` body field (`providerParams`).
+   *
+   * With it on, the API sends input unvalidated. Input that then doesn't
+   * parse ends an Anthropic stream with an 'error' event and no
+   * 'tool-calls', because the Anthropic SDK refuses it. On Bedrock it
+   * reaches 'tool-calls' as a call marked `unparseableInput`, with
+   * `input: {}`: check the marker before running such a call.
    *
    * Fragments arrive before the call is final, and they stand only if a
    * later 'tool-calls' event carries a call whose `id` is their `toolId`: a
