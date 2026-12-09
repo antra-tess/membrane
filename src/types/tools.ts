@@ -43,9 +43,10 @@ export interface ToolDefinition {
    *
    * The API doesn't validate input it streams this way, so a call's
    * arguments can come out as invalid JSON (see `emitToolInputDeltas`).
-   * The Anthropic and Bedrock adapters send the field; the OpenAI-family and
-   * Gemini adapters build their own tool shape and leave it out. A tool
-   * defined mid-conversation (`defineTools`) is sent without it.
+   * The Anthropic and Bedrock adapters send the field, and report the
+   * fragments; the OpenAI-family and Gemini adapters build their own tool
+   * shape and leave it out. A tool defined mid-conversation (`defineTools`)
+   * is sent without it.
    */
   eagerInputStreaming?: boolean;
 }

@@ -478,7 +478,7 @@ export interface YieldingStreamOptions {
    * 'tokens' events with `meta.type: 'tool_call'`, `meta.toolCallPart:
    * 'input'`, the block's `toolId` and `toolName`, and the raw fragment as
    * content (it need not be valid JSON on its own). Needs emitTokens. Native
-   * tool mode with the Anthropic adapter only.
+   * tool mode with the Anthropic or Bedrock adapter only.
    *
    * Unless the request turns on Anthropic's fine-grained tool streaming (a
    * tool's `ToolDefinition.eagerInputStreaming` does for that tool; a
