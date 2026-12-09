@@ -784,8 +784,14 @@ export class BedrockAdapter implements ProviderAdapter {
                   }
                 } else if (eventData.delta?.type === 'input_json_delta' && (eventData.delta as any).partial_json !== undefined) {
                   const blk = contentBlocks[currentBlockIndex] as (typeof contentBlocks)[number] & { partialJson?: string };
+                  const partialJson: unknown = (eventData.delta as any).partial_json;
                   if (blk) {
-                    blk.partialJson = (blk.partialJson ?? '') + (eventData.delta as any).partial_json;
+                    blk.partialJson = (blk.partialJson ?? '') + partialJson;
+                  }
+                  // A tool_use block only: the one kind whose input this
+                  // adapter parses into the block it then reports.
+                  if (typeof partialJson === 'string' && partialJson && blk?.type === 'tool_use') {
+                    callbacks.onToolInputDelta?.(currentBlockIndex, partialJson);
                   }
                 }
               } else if (eventData.type === 'content_block_stop') {
