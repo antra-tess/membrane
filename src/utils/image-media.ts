@@ -62,6 +62,56 @@ export function isAcceptedImage(data: unknown): boolean {
  *  too while the image stays in history. */
 export const ANTHROPIC_MAX_IMAGE_BASE64 = 10_000_000;
 export const BEDROCK_MAX_IMAGE_BASE64 = 5_000_000;
+/** The same page's pixel limits: 8000 px per side, and 3000 px per side for
+ *  every image of a request with more than 20 image and document blocks. */
+export const ANTHROPIC_MAX_IMAGE_SIDE = 8000;
+export const ANTHROPIC_MANY_IMAGES = 20;
+export const ANTHROPIC_MANY_IMAGES_MAX_SIDE = 3000;
+
+/** What an image may be on a request path; each limit is off when absent. */
+export interface ImageLimits {
+  /** The largest base64 string, in characters. */
+  maxBase64Length?: number;
+  /** The largest width or height, in pixels. */
+  maxSide?: number;
+  /** Said after the side limit in the note, e.g. why it is lower than usual. */
+  sideReason?: string;
+}
+
+/** Width and height from a PNG, JPEG, GIF or WebP header, without decoding
+ *  the image; undefined when the header doesn't hold them. */
+export function imageDimensions(data: string): { width: number; height: number } | undefined {
+  const format = formatOf(data);
+  // A JPEG's size sits in its frame header, after any EXIF or ICC segments: read 64 KiB first, then the whole.
+  const head = Buffer.from(data.trimStart().slice(0, format === 'image/jpeg' ? 87_384 : 40), 'base64');
+  if (format === 'image/png' && head.length >= 24) return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+  if (format === 'image/gif' && head.length >= 10) return { width: head.readUInt16LE(6), height: head.readUInt16LE(8) };
+  if (format === 'image/webp' && head.length >= 30) {
+    const chunk = head.toString('latin1', 12, 16);
+    if (chunk === 'VP8 ') return { width: head.readUInt16LE(26) & 0x3fff, height: head.readUInt16LE(28) & 0x3fff };
+    if (chunk === 'VP8L') { const b = head.readUInt32LE(21); return { width: (b & 0x3fff) + 1, height: ((b >>> 14) & 0x3fff) + 1 }; }
+    if (chunk === 'VP8X') return { width: head.readUIntLE(24, 3) + 1, height: head.readUIntLE(27, 3) + 1 };
+    return undefined;
+  }
+  if (format === 'image/jpeg') return jpegDimensions(head) ?? jpegDimensions(Buffer.from(data, 'base64'));
+  return undefined;
+}
+
+function jpegDimensions(bytes: Buffer): { width: number; height: number } | undefined {
+  let i = 2;
+  while (i + 9 <= bytes.length) {
+    if (bytes[i] !== 0xff) return undefined;
+    const marker = bytes[i + 1]!;
+    if (marker === 0xff) { i++; continue; }
+    // SOF0-SOF15 carry the frame size; C4 (DHT), C8 (JPG) and CC (DAC) share the range but don't.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { height: bytes.readUInt16BE(i + 5), width: bytes.readUInt16BE(i + 7) };
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { i += 2; continue; }
+    i += 2 + bytes.readUInt16BE(i + 2);
+  }
+  return undefined;
+}
 
 export type ImageForRequest<T extends ImageMediaType = RasterImageMediaType> =
   | { mediaType: T; placeholder?: undefined }
@@ -71,7 +121,7 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
   data: unknown,
   declared: unknown,
   accepted: ReadonlySet<T> = RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType> as ReadonlySet<T>,
-  maxBase64Length = Infinity,
+  limits: ImageLimits = {},
 ): ImageForRequest<T> {
   if (typeof data !== 'string' || data === '') {
     console.warn('[membrane] image block stripped: no data');
@@ -84,6 +134,7 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
       },
     };
   }
+  const { maxBase64Length = Infinity, maxSide = Infinity } = limits;
   if (data.length > maxBase64Length) {
     const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
     console.warn(`[membrane] image block stripped: ${mb(data.length)} of base64, over the ${mb(maxBase64Length)} limit`);
@@ -98,6 +149,20 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
     };
   }
   const format = formatOf(data);
+  const size = maxSide < Infinity && format ? imageDimensions(data) : undefined;
+  if (size && Math.max(size.width, size.height) > maxSide) {
+    const why = limits.sideReason ? ` ${limits.sideReason}` : '';
+    console.warn(`[membrane] image block stripped: ${size.width}x${size.height} px, over ${maxSide} px per side${why}`);
+    return {
+      placeholder: {
+        type: 'text',
+        text:
+          `[system: an image that belongs here was NOT shown to you — it is ${size.width}x${size.height} px, ` +
+          `over the ${maxSide} px per side this request can carry${why}. You are not seeing this image. ` +
+          'If it matters, ask for a smaller copy.]',
+      },
+    };
+  }
   if (format && (accepted as ReadonlySet<ImageMediaType>).has(format)) return { mediaType: format as T };
   const label = typeof declared === 'string' && declared !== ''
     ? ` (it was labelled ${JSON.stringify(declared.slice(0, 64))})`
