@@ -6,7 +6,8 @@ import { OpenAIResponsesFormatter } from '../../src/formatters/openai-responses.
 import { AnthropicAdapter } from '../../src/providers/anthropic.js';
 import { OpenAIResponsesAdapter } from '../../src/providers/openai-responses.js';
 import { formatToolResultsForSplitTurn } from '../../src/utils/tool-parser.js';
-import { imageForRequest, GEMINI_IMAGE_TYPES } from '../../src/utils/image-media.js';
+import { imageForRequest, GEMINI_IMAGE_TYPES, RASTER_IMAGE_TYPES } from '../../src/utils/image-media.js';
+import { BedrockAdapter } from '../../src/providers/bedrock.js';
 import { openAIImagePart } from '../../src/providers/utils.js';
 import type { ContentBlock, NormalizedMessage, NormalizedRequest, ProviderAdapter } from '../../src/types/index.js';
 
@@ -324,5 +325,45 @@ describe('a base64 data: URL whose payload escapes its padding', () => {
     expect(built.messages[0].content[1]).toEqual(sent);
     expect(built.messages[2].content[0].content).toEqual([sent]);
     expect(openAIImagePart({ type: 'url', url: ESCAPED })).toEqual({ type: 'image_url', image_url: { url: `data:image/png;base64,${PNG}` } });
+  });
+});
+
+describe('an image over the provider\'s size limit', () => {
+  // A PNG whose base64 runs to `length` characters: the signature still reads as PNG.
+  const pngOf = (length: number) => PNG + 'A'.repeat(length - PNG.length);
+
+  it('becomes a placeholder naming both sizes, at the limit it is still sent', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(imageForRequest(pngOf(1000), 'image/png', RASTER_IMAGE_TYPES, 1000)).toEqual({ mediaType: 'image/png' });
+    const { mediaType, placeholder } = imageForRequest(pngOf(10_700_000), 'image/png', RASTER_IMAGE_TYPES, 10_000_000);
+    expect(mediaType).toBeUndefined();
+    expect(placeholder?.text).toContain('NOT shown to you — it is 10.7 MB of base64, over the 10.0 MB this request can carry.');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(imageForRequest(pngOf(10_700_000), 'image/png')).toEqual({ mediaType: 'image/png' });
+  });
+
+  it('is left out of an Anthropic request over 10 MB, top-level and in a tool result', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const adapter = new AnthropicAdapter({ apiKey: 'test-key', cacheKeepalive: { enabled: false } });
+    const big = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pngOf(10_000_001) } };
+    const fits = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pngOf(10_000_000) } };
+    const built = (adapter as any).buildRequest({ model: 'claude-sonnet-4-5', messages: [
+      { role: 'user', content: [big, fits] },
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'shot_1', name: 'shot', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'shot_1', content: [big] }] },
+    ] });
+    expect(imagesIn(built.messages).map((i) => i.source.data.length)).toEqual([10_000_000]);
+    expect(JSON.stringify(built.messages).match(/over the 10\.0 MB this request can carry/g)).toHaveLength(2);
+  });
+
+  it('is left out of a Bedrock request over 5 MB', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const adapter = new BedrockAdapter({ region: 'us-east-1', accessKeyId: 'zz-key-id', secretAccessKey: 'zz-secret' });
+    const image = (length: number) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: pngOf(length) } });
+    const built = (adapter as any).buildRequest({ model: 'claude-sonnet-4-5', messages: [
+      { role: 'user', content: [image(6_000_000), image(5_000_000)] },
+    ] });
+    expect(imagesIn(built.messages).map((i) => i.source.data.length)).toEqual([5_000_000]);
+    expect(JSON.stringify(built.messages)).toContain('over the 5.0 MB this request can carry');
   });
 });

@@ -55,6 +55,14 @@ export function isAcceptedImage(data: unknown): boolean {
   return format !== undefined && (RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType>).has(format);
 }
 
+/** The largest image the Claude API takes, counted on its base64 data
+ *  (platform.claude.com/docs/en/build-with-claude/vision: 10 MB on the Claude
+ *  API, 5 MB on Amazon Bedrock). Counted in decimal megabytes, the smaller
+ *  reading. Over it the API refuses the whole request, every later request
+ *  too while the image stays in history. */
+export const ANTHROPIC_MAX_IMAGE_BASE64 = 10_000_000;
+export const BEDROCK_MAX_IMAGE_BASE64 = 5_000_000;
+
 export type ImageForRequest<T extends ImageMediaType = RasterImageMediaType> =
   | { mediaType: T; placeholder?: undefined }
   | { mediaType?: undefined; placeholder: { type: 'text'; text: string } };
@@ -63,6 +71,7 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
   data: unknown,
   declared: unknown,
   accepted: ReadonlySet<T> = RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType> as ReadonlySet<T>,
+  maxBase64Length = Infinity,
 ): ImageForRequest<T> {
   if (typeof data !== 'string' || data === '') {
     console.warn('[membrane] image block stripped: no data');
@@ -72,6 +81,19 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
         text:
           '[system: an image that belongs here was NOT shown to you — it came without its data. ' +
           'You are not seeing this image.]',
+      },
+    };
+  }
+  if (data.length > maxBase64Length) {
+    const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+    console.warn(`[membrane] image block stripped: ${mb(data.length)} of base64, over the ${mb(maxBase64Length)} limit`);
+    return {
+      placeholder: {
+        type: 'text',
+        text:
+          `[system: an image that belongs here was NOT shown to you — it is ${mb(data.length)} of base64, ` +
+          `over the ${mb(maxBase64Length)} this request can carry. You are not seeing this image. ` +
+          'If it matters, ask for a smaller copy.]',
       },
     };
   }

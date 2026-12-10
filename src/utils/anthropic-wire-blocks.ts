@@ -6,7 +6,7 @@
  */
 
 import { hasNonEmptyText, stripEmptyTextBlocks } from './empty-text.js';
-import { imageForRequest, urlImageForRequest } from './image-media.js';
+import { ANTHROPIC_MAX_IMAGE_BASE64, RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest } from './image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from './mcp-media.js';
 import { isUnsignedThinking } from './thinking-carriers.js';
 
@@ -55,6 +55,8 @@ function pick(block: Block, fields: readonly string[], apiOrder: boolean): Block
 interface Layout {
   apiOrder: boolean;
   imageMediaTypeLast: boolean;
+  /** The largest base64 image the provider takes (default ANTHROPIC_MAX_IMAGE_BASE64). */
+  maxImageBase64?: number;
 }
 
 function wireSource(source: Block, apiOrder: boolean, options: { label?: unknown; mediaTypeLast?: boolean } = {}): Block {
@@ -83,7 +85,7 @@ function wireImage(block: Block, fields: readonly string[], onPlaceholder: () =>
     return built;
   }
   if (source.type !== 'base64') return built;
-  const image = imageForRequest(source.data, source.media_type ?? source.mediaType);
+  const image = imageForRequest(source.data, source.media_type ?? source.mediaType, RASTER_IMAGE_TYPES, layout.maxImageBase64 ?? ANTHROPIC_MAX_IMAGE_BASE64);
   if (image.placeholder) return placeholder(image.placeholder);
   built.source = wireSource(source, layout.apiOrder, { label: image.mediaType, mediaTypeLast: layout.imageMediaTypeLast });
   return built;
@@ -160,9 +162,10 @@ export function anthropicWireMessages(
     finish?: (block: Block, report: () => void) => Block;
     nestedInApiOrder?: boolean;
     imageMediaTypeLast?: boolean;
+    maxImageBase64?: number;
   } = {},
 ): unknown[] {
-  const top: Layout = { apiOrder: false, imageMediaTypeLast: options.imageMediaTypeLast === true };
+  const top: Layout = { apiOrder: false, imageMediaTypeLast: options.imageMediaTypeLast === true, maxImageBase64: options.maxImageBase64 };
   const nested: Layout = { ...top, apiOrder: options.nestedInApiOrder === true };
   return messages.map((message) => {
     if (!isRecord(message) || !Array.isArray(message.content)) return message;
