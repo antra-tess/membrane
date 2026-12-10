@@ -122,6 +122,39 @@ describe('wire-request receipt guard on a generic adapter', () => {
     expect(adapter.sent).toBe(0);
   });
 
+  it('follows the caller signal without AbortSignal.any, and lets go of it once the call settles', async () => {
+    const any = vi.spyOn(AbortSignal, 'any');
+    const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, 'addEventListener');
+    const removed = vi.spyOn(controller.signal, 'removeEventListener');
+    let seen: AbortSignal | undefined;
+    const adapter = new WireBasisAdapter();
+    const original = adapter.complete.bind(adapter);
+    adapter.complete = (req, options) => { seen = options?.signal; return original(req, options); };
+    const membrane = new Membrane(adapter, { formatter: new NativeFormatter() });
+    await membrane.complete({ ...request, onCacheWireReceipt: () => {} }, { signal: controller.signal });
+    expect(any).not.toHaveBeenCalled();
+    const follows = added.mock.calls.filter(([type]) => type === 'abort').map(([, listener]) => listener);
+    for (const listener of follows) expect(removed.mock.calls.some(([type, l]) => type === 'abort' && l === listener)).toBe(true);
+    expect(seen?.aborted).toBe(false);
+  });
+
+  it('aborts the adapter\'s signal when the caller aborts mid-call', async () => {
+    const controller = new AbortController();
+    let seen: AbortSignal | undefined;
+    const adapter = new WireBasisAdapter();
+    adapter.complete = async (_req, options) => {
+      seen = options?.signal;
+      controller.abort(new Error('caller stopped'));
+      throw options?.signal?.reason;
+    };
+    await expect(new Membrane(adapter, { formatter: new NativeFormatter(), retry: { maxRetries: 0 } })
+      .complete({ ...request, onCacheWireReceipt: () => {} }, { signal: controller.signal })).rejects.toThrow();
+    expect(seen).not.toBe(controller.signal);
+    expect(seen?.aborted).toBe(true);
+    expect((seen?.reason as Error).message).toBe('caller stopped');
+  });
+
   it('does not touch the signal when no receipt consumer is registered', async () => {
     let seen: AbortSignal | undefined;
     const adapter = new WireBasisAdapter();
