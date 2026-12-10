@@ -4,7 +4,7 @@ import { assertMessagePrefillSupported } from './request-capabilities.js';
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
 import { stripEmptyTextBlocks, stripEmptyTextAfterPassthrough } from '../utils/empty-text.js';
 import { anthropicServerBlockFor, isAnthropicServerBlock, unpairedServerBlocks, type AnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
-import { imageForRequest, urlImageForRequest, assertWithinByteBudget, shedImagesToFitByteBudget } from '../utils/image-media.js';
+import { ANTHROPIC_MAX_IMAGE_BASE64, ANTHROPIC_MAX_IMAGE_SIDE, RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest, assertWithinByteBudget, shedImagesToFitByteBudget } from '../utils/image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from '../utils/mcp-media.js';
 import { isUnsignedThinking } from '../utils/thinking-carriers.js';
 import { anthropicToolResultContent, anthropicWireMessages, blockBuiltFrom } from '../utils/anthropic-wire-blocks.js';
@@ -1212,7 +1212,7 @@ function withFlatToolAddition<T extends Record<string, unknown>>(block: T, repor
 /** The API refuses an image whose declared type doesn't match its bytes (a
  *  PNG tagged image/jpeg is a 400), and storage can lose or mislabel it. */
 function anthropicImage(data: string, declared: unknown): Anthropic.ImageBlockParam | Anthropic.TextBlockParam {
-  const image = imageForRequest(data, declared);
+  const image = imageForRequest(data, declared, RASTER_IMAGE_TYPES, { maxBase64Length: ANTHROPIC_MAX_IMAGE_BASE64, maxSide: ANTHROPIC_MAX_IMAGE_SIDE });
   if (image.placeholder) return image.placeholder;
   return { type: 'image', source: { type: 'base64', media_type: image.mediaType, data } };
 }
