@@ -1804,11 +1804,19 @@ export class Membrane {
     return { warn: (...args) => runCallerCode(() => logger.warn(...args)) };
   }
 
+  // The guard's controller follows the caller's signal, and settle() removes
+  // that listener. Not AbortSignal.any: on Node 22.12 and Bun, a signal from
+  // any() that holds a listener stays alive until a source aborts, and the SDK
+  // never removes its listeners, so each call's request stayed in memory
+  // (the same leak credentialSession avoids in providers/anthropic.ts).
   private wireReceiptGuard(callerSignal: AbortSignal | undefined) {
     const controller = new AbortController();
     const state: { failure?: { error: unknown } } = {};
+    const follow = () => controller.abort(callerSignal!.reason);
+    if (callerSignal?.aborted) controller.abort(callerSignal.reason);
+    else callerSignal?.addEventListener('abort', follow, { once: true });
     return {
-      signal: callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal,
+      signal: controller.signal,
       emit(send: () => void): void {
         try {
           send();
@@ -1824,6 +1832,8 @@ export class Membrane {
           result = await call;
         } catch (error) {
           throw state.failure ? state.failure.error : error;
+        } finally {
+          callerSignal?.removeEventListener('abort', follow);
         }
         if (state.failure) throw state.failure.error;
         return result;
