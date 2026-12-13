@@ -17,6 +17,8 @@ import { responsesToolOutput } from '../providers/responses-input.js';
 
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
+import { capLiveAudio, responsesAudioPart } from '../utils/audio-media.js';
+import { ownBlocks } from '../utils/fidelity.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 
 export const OPENAI_RESPONSES_ITEMS_METADATA_KEY = 'openaiResponsesItems';
@@ -102,6 +104,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
       const onAltered = options.fidelity ? () => options.fidelity!.alter(index) : undefined;
+      const firstItem = items.length;
       const nativeItems = message.metadata?.[OPENAI_RESPONSES_ITEMS_METADATA_KEY];
       if (Array.isArray(nativeItems)) {
         items.push(...nativeItems as NativeItem[]);
@@ -140,6 +143,11 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         }
       }
       flushPending();
+      // The parts this message became, so an adapter's report about one is
+      // attributed to it (utils/fidelity.ts).
+      for (const item of items.slice(firstItem)) {
+        if (Array.isArray(item.content)) ownBlocks(options.fidelity, item.content, index);
+      }
     }
 
     // `instructions` is a request field apart from the input items, so sending
@@ -151,7 +159,9 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
           (item as { role?: unknown }).role === 'system'));
 
     return {
-      messages: items as unknown as BuildResult['messages'],
+      // Audio goes out again with every request it stays in, so only the newest
+      // clips that fit stay attached (utils/audio-media.ts).
+      messages: capLiveAudio(items) as unknown as BuildResult['messages'],
       systemContent: hasImportedSystemItem ? undefined : options.systemPrompt,
       stopSequences: options.additionalStopSequences ?? [],
       nativeTools: options.tools?.map(tool => ({
@@ -207,6 +217,11 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
             : { type: 'input_image', image_url: `data:${mediaType};base64,${source.data}` });
           if (placeholder) onAltered?.();
         }
+      } else if (block.type === 'audio' && !isAssistant) {
+        // The API takes audio in a user message only.
+        const part = responsesAudioPart(block);
+        messageParts.push(part);
+        if (part.type !== 'input_audio') onAltered?.();
       } else if (block.type === 'tool_use') {
         flushMessage();
         out.push({

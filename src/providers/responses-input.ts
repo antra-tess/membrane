@@ -1,13 +1,14 @@
 import type { ProviderRequest } from '../types/index.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
+import { responsesAudioPart } from '../utils/audio-media.js';
 import type { OpenAIResponsesInputItem } from './openai-responses-api.js';
 
 type JsonObject = Record<string, unknown>;
 
 function isNormalizedPart(block: unknown): boolean {
   return isObject(block) && (
-    ['text', 'image', 'tool_use', 'tool_result', 'redacted_thinking'].includes(asString(block.type))
+    ['text', 'image', 'audio', 'tool_use', 'tool_result', 'redacted_thinking'].includes(asString(block.type))
     || carriesAnthropicServerBlock(block)
   );
 }
@@ -67,6 +68,13 @@ export function normalizeResponsesInput(
         if (part && role !== 'assistant') {
           parts.push(part);
           if (part.type !== 'input_image') onDropped?.(rawBlock);
+        } else onDropped?.(rawBlock);
+      } else if (rawBlock.type === 'audio') {
+        // The API takes audio in a user message only.
+        if (role !== 'assistant') {
+          const part = responsesAudioPart(rawBlock);
+          parts.push(part);
+          if (part.type !== 'input_audio') onDropped?.(rawBlock);
         } else onDropped?.(rawBlock);
       } else if (rawBlock.type === 'tool_use') {
         flush();
