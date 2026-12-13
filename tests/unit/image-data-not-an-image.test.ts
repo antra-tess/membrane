@@ -739,7 +739,7 @@ describe('round reports name a message whose image became the placeholder', () =
     expect(heard).toHaveLength(2);
   });
 
-  it('a native part a raw form carried, replaced in api mode, leaves the round unknown: the Responses formatter registers no blocks', () => {
+  it('a native part a raw form carried, replaced in api mode, is attributed to its message: the Responses formatter registers the parts it emits', () => {
     const fidelity = new FidelityNotes();
     const raw = { type: 'message', role: 'user', content: [{ type: 'input_image', image_url: NOTES_URL }] };
     const built = new OpenAIResponsesFormatter().buildMessages([
@@ -751,8 +751,9 @@ describe('round reports name a message whose image became the placeholder', () =
     nativeInputForRequest(built.messages as any, (block) => { heard.push(block); fidelity.alterBlock(block); });
     expect(heard).toHaveLength(1);
     expect(heard[0]).toBe(raw.content[0]);
-    expect(fidelity.unattributed).toBe(true);
-    expect(fidelity.established).toBe(false);
+    expect([...fidelity.altered]).toEqual([0]);
+    expect(fidelity.unattributed).toBe(false);
+    expect(fidelity.established).toBe(true);
   });
 
   it('a Responses tool output that sends the placeholder loses something, and decides each image once', () => {

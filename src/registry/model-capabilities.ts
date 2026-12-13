@@ -79,3 +79,16 @@ export function modelTakesToolOrSystemChanges(model: string): boolean {
   };
   return !NO_TOOL_OR_SYSTEM_CHANGE_MODELS.some(namesModel) && !NO_TOOL_OR_SYSTEM_CHANGE_FAMILIES.some(namesFamily);
 }
+
+/**
+ * OpenAI models that take an `input_audio` part in a Responses request. OpenAI's
+ * audio-understanding guide (December 2026) names only gpt-6.3-astra; checked on
+ * the ChatGPT subscription backend with mp3 and ogg/opus. A row names the model
+ * and its dated or suffixed ids (`gpt-6.3-astra-2026-12-11`), not a later version.
+ */
+const RESPONSES_AUDIO_INPUT_MODELS = ['gpt-6.3-astra'];
+
+export function responsesModelTakesAudio(model: string): boolean {
+  const id = model.slice(model.lastIndexOf('/') + 1).toLowerCase();
+  return RESPONSES_AUDIO_INPUT_MODELS.some(prefix => id === prefix || id.startsWith(`${prefix}-`));
+}
