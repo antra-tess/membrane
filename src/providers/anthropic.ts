@@ -1218,7 +1218,7 @@ function anthropicImage(data: string, declared: unknown): Anthropic.ImageBlockPa
 }
 
 function anthropicUrlImage(url: string): Anthropic.ImageBlockParam | Anthropic.TextBlockParam {
-  const image = urlImageForRequest(url);
+  const image = urlImageForRequest(url, { maxBase64Length: ANTHROPIC_MAX_IMAGE_BASE64, maxSide: ANTHROPIC_MAX_IMAGE_SIDE });
   if (image.placeholder) return image.placeholder;
   return image.data
     ? { type: 'image', source: { type: 'base64', media_type: image.mediaType!, data: image.data } }
@@ -1248,6 +1248,10 @@ function anthropicUrlImage(url: string): Anthropic.ImageBlockParam | Anthropic.T
  * one turn, so a turn whose only blocks it or pairing leaves out comes back
  * empty, for the caller to drop, unless it's the final turn and dropping it
  * would change the request's final role.
+ *
+ * A base64 or `data:` URL image over the Claude API's 10 MB or 8000 px goes
+ * as a note. Limits that depend on the whole request or the platform (the
+ * lower side limit past 20 images, Bedrock's 5 MB) are the caller's to apply.
  */
 export function toAnthropicContent(
   blocks: ContentBlock[],

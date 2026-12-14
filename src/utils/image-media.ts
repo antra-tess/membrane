@@ -57,13 +57,16 @@ export function isAcceptedImage(data: unknown): boolean {
 
 /** The largest image the Claude API takes, counted on its base64 data
  *  (platform.claude.com/docs/en/build-with-claude/vision: 10 MB on the Claude
- *  API, 5 MB on Amazon Bedrock). Counted in decimal megabytes, the smaller
- *  reading. Over it the API refuses the whole request, every later request
- *  too while the image stays in history. */
-export const ANTHROPIC_MAX_IMAGE_BASE64 = 10_000_000;
+ *  API, 5 MB on Amazon Bedrock). The Claude API counts binary megabytes: its
+ *  refusal reads "image exceeds 10 MB maximum: 10725484 bytes > 10485760
+ *  bytes". Bedrock's is kept at the smaller, decimal reading. Over it the API
+ *  refuses the whole request, every later request too while the image stays
+ *  in history. */
+export const ANTHROPIC_MAX_IMAGE_BASE64 = 10 * 1024 * 1024;
 export const BEDROCK_MAX_IMAGE_BASE64 = 5_000_000;
 /** The same page's pixel limits: 8000 px per side, and 3000 px per side for
- *  every image of a request with more than 20 image and document blocks. */
+ *  every image of a request with more than 20 images (image and document
+ *  blocks on Amazon Bedrock and Google Cloud). */
 export const ANTHROPIC_MAX_IMAGE_SIDE = 8000;
 export const ANTHROPIC_MANY_IMAGES = 20;
 export const ANTHROPIC_MANY_IMAGES_MAX_SIDE = 3000;
@@ -206,10 +209,12 @@ export function dataUrlImage(url: unknown): { data: string; declared: string | u
   return { data, declared: type || undefined, base64 };
 }
 
-export function urlImageForRequest(url: string): UrlImageForRequest {
+/** A `data:` URL is checked as a base64 image is, against `limits`; any
+ *  other URL goes as it is, since its bytes aren't here to check. */
+export function urlImageForRequest(url: string, limits: ImageLimits = {}): UrlImageForRequest {
   const inline = dataUrlImage(url);
   if (!inline) return { url };
-  const image = imageForRequest(inline.data, inline.declared);
+  const image = imageForRequest(inline.data, inline.declared, RASTER_IMAGE_TYPES, limits);
   if (image.placeholder) return { placeholder: image.placeholder };
   const labelled = inline.base64 && inline.declared?.trim().toLowerCase() === image.mediaType
     && url.endsWith(`,${inline.data}`);
