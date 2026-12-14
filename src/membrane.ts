@@ -1805,12 +1805,9 @@ export class Membrane {
     return { warn: (...args) => runCallerCode(() => logger.warn(...args)) };
   }
 
-  // The guard's controller follows the caller's signal until release(), which
-  // the call runs once it ends, whatever its attempts did. Not
-  // AbortSignal.any: a signal from any() that holds a listener stays alive
-  // until a source aborts, so an adapter that hands it to code which never
-  // removes its abort listener kept each request reachable from a long-lived
-  // caller signal (credentialSession in providers/anthropic.ts does the same).
+  // Not AbortSignal.any: a signal from any() that holds a listener stays alive
+  // until a source aborts, so it kept each request reachable from a
+  // long-lived caller signal. The call runs release() once it ends.
   private wireReceiptGuard(callerSignal: AbortSignal | undefined) {
     const controller = new AbortController();
     const state: { failure?: { error: unknown } } = {};
@@ -2181,8 +2178,7 @@ export class Membrane {
     let providerCalls = 0;
     let tries = 0;
     const retryDelaysMs: number[] = [];
-    // One guard serves every attempt, so it follows the caller until the
-    // call ends, not only to the end of an attempt.
+    // One guard serves every attempt, so it is released when the call ends.
     try {
       while (true) {
         providerCalls++;
