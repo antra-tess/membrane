@@ -122,8 +122,7 @@ describe('wire-request receipt guard on a generic adapter', () => {
     expect(adapter.sent).toBe(0);
   });
 
-  it('follows the caller signal without AbortSignal.any, and lets go of it once the call settles', async () => {
-    const any = vi.spyOn(AbortSignal, 'any');
+  it.each(['complete', 'stream'] as const)('%s lets go of the caller signal once the call ends', async (method) => {
     const controller = new AbortController();
     const added = vi.spyOn(controller.signal, 'addEventListener');
     const removed = vi.spyOn(controller.signal, 'removeEventListener');
@@ -131,12 +130,79 @@ describe('wire-request receipt guard on a generic adapter', () => {
     const adapter = new WireBasisAdapter();
     const original = adapter.complete.bind(adapter);
     adapter.complete = (req, options) => { seen = options?.signal; return original(req, options); };
-    const membrane = new Membrane(adapter, { formatter: new NativeFormatter() });
-    await membrane.complete({ ...request, onCacheWireReceipt: () => {} }, { signal: controller.signal });
-    expect(any).not.toHaveBeenCalled();
+    adapter.stream = (req, _callbacks, options) => { seen = options?.signal; return original(req, options); };
+    await new Membrane(adapter, { formatter: new NativeFormatter() })[method]({ ...request, onCacheWireReceipt: () => {} }, { signal: controller.signal });
     const follows = added.mock.calls.filter(([type]) => type === 'abort').map(([, listener]) => listener);
+    expect(follows.length).toBeGreaterThan(0);
     for (const listener of follows) expect(removed.mock.calls.some(([type, l]) => type === 'abort' && l === listener)).toBe(true);
+    expect(seen).not.toBe(controller.signal);
     expect(seen?.aborted).toBe(false);
+  });
+
+  it('lets go of the caller signal when the adapter throws before returning its promise', async () => {
+    const controller = new AbortController();
+    const added = vi.spyOn(controller.signal, 'addEventListener');
+    const removed = vi.spyOn(controller.signal, 'removeEventListener');
+    const adapter = new WireBasisAdapter();
+    adapter.complete = () => { throw new Error('zz threw synchronously'); };
+    await expect(new Membrane(adapter, { formatter: new NativeFormatter(), retry: { maxRetries: 0 } })
+      .complete({ ...request, onCacheWireReceipt: () => {} }, { signal: controller.signal })).rejects.toThrow();
+    const follows = added.mock.calls.filter(([type]) => type === 'abort').map(([, listener]) => listener);
+    expect(follows.length).toBeGreaterThan(0);
+    for (const listener of follows) expect(removed.mock.calls.some(([type, l]) => type === 'abort' && l === listener)).toBe(true);
+  });
+
+  describe('a stream\'s second attempt still follows the caller', () => {
+    const reset = () => new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+    /** Attempt 1 fails as `first` says; attempt 2 waits on its signal, and reports whether it was aborted. */
+    class SecondAttemptAdapter implements ProviderAdapter {
+      readonly name = 'second-attempt';
+      readonly cacheReceiptBasis = 'wire-request' as const;
+      attempts = 0;
+      secondAborted: boolean | undefined;
+      onSecond?: () => void;
+      constructor(private first: 'reset' | 'refusal') {}
+      supportsModel(): boolean { return true; }
+      complete(): Promise<ProviderResponse> { throw new Error('not used'); }
+      async stream(_req: ProviderRequest, _callbacks: StreamCallbacks, options?: ProviderRequestOptions): Promise<ProviderResponse> {
+        options?.onRequest?.({ model: 'm', messages: [] });
+        this.attempts++;
+        if (this.attempts === 1) {
+          if (this.first === 'reset') throw reset();
+          return { content: [{ type: 'text', text: 'no' }], stopReason: 'refusal', usage: { inputTokens: 1, outputTokens: 1 }, raw: { stop_reason: 'refusal' } } as unknown as ProviderResponse;
+        }
+        const signal = options!.signal!;
+        this.onSecond?.();
+        this.secondAborted = await new Promise<boolean>((resolve) => {
+          if (signal.aborted) return resolve(true);
+          const timer = setTimeout(() => resolve(false), 400);
+          signal.addEventListener('abort', () => { clearTimeout(timer); resolve(true); }, { once: true });
+        });
+        if (this.secondAborted) throw signal.reason;
+        return { content: [{ type: 'text', text: 'ok' }], stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 }, raw: {} } as ProviderResponse;
+      }
+    }
+    const membraneFor = (adapter: ProviderAdapter) =>
+      new Membrane(adapter, { formatter: new NativeFormatter(), retry: { maxRetries: 2, retryDelayMs: 1, maxRetryDelayMs: 2 } });
+
+    it('stream(): a caller abort during the retry after a reset reaches it', async () => {
+      const adapter = new SecondAttemptAdapter('reset');
+      const controller = new AbortController();
+      adapter.onSecond = () => setTimeout(() => controller.abort(new Error('zz caller stopped')), 20);
+      const result = await membraneFor(adapter).stream({ ...request, onCacheWireReceipt: () => {} }, { signal: controller.signal });
+      expect(result).toMatchObject({ aborted: true });
+      expect(adapter.attempts).toBe(2);
+      expect(adapter.secondAborted).toBe(true);
+    });
+
+    it.each(['reset', 'refusal'] as const)('streamYielding(): cancel() during the attempt after a %s reaches it', async (first) => {
+      const adapter = new SecondAttemptAdapter(first);
+      const stream = membraneFor(adapter).streamYielding({ ...request, onCacheWireReceipt: () => {} }, { refusalRetries: 1 });
+      adapter.onSecond = () => setTimeout(() => stream.cancel(), 20);
+      for await (const _event of stream) { /* drain */ }
+      expect(adapter.attempts).toBe(2);
+      expect(adapter.secondAborted).toBe(true);
+    });
   });
 
   it('aborts the adapter\'s signal when the caller aborts mid-call', async () => {

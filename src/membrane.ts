@@ -574,6 +574,7 @@ export class Membrane {
           rawProviderResponse = receiptGuard ? await receiptGuard.settle(adapterCall) : await adapterCall;
         } finally {
           progress.cleanup();
+          receiptGuard?.release();
         }
         const providerResponse: ProviderResponse = {
           ...rawProviderResponse,
@@ -1804,11 +1805,12 @@ export class Membrane {
     return { warn: (...args) => runCallerCode(() => logger.warn(...args)) };
   }
 
-  // The guard's controller follows the caller's signal, and settle() removes
-  // that listener. Not AbortSignal.any: on Node 22.12 and Bun, a signal from
-  // any() that holds a listener stays alive until a source aborts, and the SDK
-  // never removes its listeners, so each call's request stayed in memory
-  // (the same leak credentialSession avoids in providers/anthropic.ts).
+  // The guard's controller follows the caller's signal until release(), which
+  // the call runs once it ends, whatever its attempts did. Not
+  // AbortSignal.any: a signal from any() that holds a listener stays alive
+  // until a source aborts, so an adapter that hands it to code which never
+  // removes its abort listener kept each request reachable from a long-lived
+  // caller signal (credentialSession in providers/anthropic.ts does the same).
   private wireReceiptGuard(callerSignal: AbortSignal | undefined) {
     const controller = new AbortController();
     const state: { failure?: { error: unknown } } = {};
@@ -1832,11 +1834,12 @@ export class Membrane {
           result = await call;
         } catch (error) {
           throw state.failure ? state.failure.error : error;
-        } finally {
-          callerSignal?.removeEventListener('abort', follow);
         }
         if (state.failure) throw state.failure.error;
         return result;
+      },
+      release(): void {
+        callerSignal?.removeEventListener('abort', follow);
       },
     };
   }
@@ -2178,86 +2181,92 @@ export class Membrane {
     let providerCalls = 0;
     let tries = 0;
     const retryDelaysMs: number[] = [];
-    while (true) {
-      providerCalls++;
-      tries++;
-      attemptAlterations = [];
-      const localStops = requiresAssistantPrefill ? undefined : new LocalStopSequences(finalRequest.stopSequences, callbacks);
-      let delivered = false;
-      const sent = localStops?.callbacks ?? callbacks;
-      const attemptCallbacks: StreamCallbacks = {
-        onChunk: (chunk) => { delivered = true; sent.onChunk(chunk); },
-        ...(sent.onContentBlock
-          ? { onContentBlock: (index: number, block: unknown) => { delivered = true; sent.onContentBlock!(index, block); } }
-          : {}),
-        ...(sent.onThinkingSignature
-          ? { onThinkingSignature: (index: number, signature: string) => { delivered = true; sent.onThinkingSignature!(index, signature); } }
-          : {}),
-        ...(sent.onToolInputDelta
-          ? { onToolInputDelta: (index: number, partialJson: string) => { delivered = true; sent.onToolInputDelta!(index, partialJson); } }
-          : {}),
-      };
-      let attemptResult: ProviderResponse | undefined;
-      let failure: { error: unknown } | undefined;
-      const progress = createProgressDeadline(observedOptions.signal, progressTimeoutMs, resolveProgressBounds(progressBounds));
-      try {
-        const streamCall = this.adapter.stream(
-          finalRequest,
-          attemptCallbacks,
-          progress.onProgress
-            ? { ...observedOptions, signal: progress.signal, onProgress: progress.onProgress, ...(progress.onSend ? { onSend: progress.onSend } : {}) }
-            : observedOptions,
-        );
-        attemptResult = receiptGuard ? await receiptGuard.settle(streamCall) : await streamCall;
-      } catch (error) {
-        try { localStops?.release(); } catch { }
-        failure = { error };
-      } finally {
-        progress.cleanup();
-      }
-      if (failure) {
-        const typed = errorFromThrown(failure.error);
-        if (delivered) throw typed;
-        if (adapterOptions.signal?.aborted) throw typed;
-        const errorInfo = classifyError(typed);
-        const plan = this.retryPlan(errorInfo, tries, isDeadlineExpiry(typed), retry);
-        if (!plan.retry) throw typed;
-        const hooks = this.config.hooks;
-        if (hooks?.onError) {
-          const decision = await awaitCallerCode(() => hooks.onError!(errorInfo, tries));
-          if (decision === 'abort') throw typed;
-        }
-        const delayMs = plan.delayMs;
-        retryDelaysMs.push(delayMs);
-        await this.sleep(delayMs, adapterOptions.signal);
-        continue;
-      }
-      const afterLocalStops = localStops ? localStops.finish(attemptResult!) : attemptResult!;
-      const result: ProviderResponse = {
-        ...afterLocalStops,
-        providerStopReason: this.providerReasonFor(attemptResult!),
-        usage: normalizeUsageToCacheExcluded(afterLocalStops.usage, this.adapter.name, this.adapter.usageCacheConvention),
-      };
-      if (result.stopReason !== 'refusal' || retried >= maxAttempts || !refusalIsRetried(result.refusalCategory)) {
-        for (const block of attemptAlterations) fidelity?.alterBlock(block);
-        return {
-          ...result,
-          providerCalls,
-          retryDelaysMs,
-          ...(discardedUsage ? { discardedUsage } : {}),
+    // One guard serves every attempt, so it follows the caller until the
+    // call ends, not only to the end of an attempt.
+    try {
+      while (true) {
+        providerCalls++;
+        tries++;
+        attemptAlterations = [];
+        const localStops = requiresAssistantPrefill ? undefined : new LocalStopSequences(finalRequest.stopSequences, callbacks);
+        let delivered = false;
+        const sent = localStops?.callbacks ?? callbacks;
+        const attemptCallbacks: StreamCallbacks = {
+          onChunk: (chunk) => { delivered = true; sent.onChunk(chunk); },
+          ...(sent.onContentBlock
+            ? { onContentBlock: (index: number, block: unknown) => { delivered = true; sent.onContentBlock!(index, block); } }
+            : {}),
+          ...(sent.onThinkingSignature
+            ? { onThinkingSignature: (index: number, signature: string) => { delivered = true; sent.onThinkingSignature!(index, signature); } }
+            : {}),
+          ...(sent.onToolInputDelta
+            ? { onToolInputDelta: (index: number, partialJson: string) => { delivered = true; sent.onToolInputDelta!(index, partialJson); } }
+            : {}),
         };
+        let attemptResult: ProviderResponse | undefined;
+        let failure: { error: unknown } | undefined;
+        const progress = createProgressDeadline(observedOptions.signal, progressTimeoutMs, resolveProgressBounds(progressBounds));
+        try {
+          const streamCall = this.adapter.stream(
+            finalRequest,
+            attemptCallbacks,
+            progress.onProgress
+              ? { ...observedOptions, signal: progress.signal, onProgress: progress.onProgress, ...(progress.onSend ? { onSend: progress.onSend } : {}) }
+              : observedOptions,
+          );
+          attemptResult = receiptGuard ? await receiptGuard.settle(streamCall) : await streamCall;
+        } catch (error) {
+          try { localStops?.release(); } catch { }
+          failure = { error };
+        } finally {
+          progress.cleanup();
+        }
+        if (failure) {
+          const typed = errorFromThrown(failure.error);
+          if (delivered) throw typed;
+          if (adapterOptions.signal?.aborted) throw typed;
+          const errorInfo = classifyError(typed);
+          const plan = this.retryPlan(errorInfo, tries, isDeadlineExpiry(typed), retry);
+          if (!plan.retry) throw typed;
+          const hooks = this.config.hooks;
+          if (hooks?.onError) {
+            const decision = await awaitCallerCode(() => hooks.onError!(errorInfo, tries));
+            if (decision === 'abort') throw typed;
+          }
+          const delayMs = plan.delayMs;
+          retryDelaysMs.push(delayMs);
+          await this.sleep(delayMs, adapterOptions.signal);
+          continue;
+        }
+        const afterLocalStops = localStops ? localStops.finish(attemptResult!) : attemptResult!;
+        const result: ProviderResponse = {
+          ...afterLocalStops,
+          providerStopReason: this.providerReasonFor(attemptResult!),
+          usage: normalizeUsageToCacheExcluded(afterLocalStops.usage, this.adapter.name, this.adapter.usageCacheConvention),
+        };
+        if (result.stopReason !== 'refusal' || retried >= maxAttempts || !refusalIsRetried(result.refusalCategory)) {
+          for (const block of attemptAlterations) fidelity?.alterBlock(block);
+          return {
+            ...result,
+            providerCalls,
+            retryDelaysMs,
+            ...(discardedUsage ? { discardedUsage } : {}),
+          };
+        }
+        retried++;
+        tries = 0;
+        discardedUsage = this.mergeDiscardedAttempts(
+          discardedUsage,
+          this.discardedAttemptFrom(result.usage)
+        );
+        onRetrying!({
+          attempt: retried,
+          maxAttempts,
+          category: isStopToken(result.refusalCategory) ? result.refusalCategory : undefined,
+        });
       }
-      retried++;
-      tries = 0;
-      discardedUsage = this.mergeDiscardedAttempts(
-        discardedUsage,
-        this.discardedAttemptFrom(result.usage)
-      );
-      onRetrying!({
-        attempt: retried,
-        maxAttempts,
-        category: isStopToken(result.refusalCategory) ? result.refusalCategory : undefined,
-      });
+    } finally {
+      receiptGuard?.release();
     }
   }
 
