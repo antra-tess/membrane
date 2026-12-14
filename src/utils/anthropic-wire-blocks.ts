@@ -58,15 +58,13 @@ function pick(block: Block, fields: readonly string[], apiOrder: boolean): Block
 interface Layout {
   apiOrder: boolean;
   imageMediaTypeLast: boolean;
-  /** What a base64 image may be (default: ANTHROPIC_MAX_IMAGE_BASE64, ANTHROPIC_MAX_IMAGE_SIDE). */
   imageLimits?: ImageLimits;
 }
 
 const DEFAULT_IMAGE_LIMITS: ImageLimits = { maxBase64Length: ANTHROPIC_MAX_IMAGE_BASE64, maxSide: ANTHROPIC_MAX_IMAGE_SIDE };
 
-/** The image blocks a built request sends, tool results' included, and its
- *  document blocks where the platform counts them too: past
- *  ANTHROPIC_MANY_IMAGES, every image takes the lower side limit. */
+/** Image blocks a built request sends, tool results' included, and document
+ *  blocks where the platform counts them too. */
 function wireMediaCount(messages: readonly unknown[], countDocuments: boolean): number {
   let count = 0;
   const visit = (blocks: unknown) => {
@@ -81,8 +79,6 @@ function wireMediaCount(messages: readonly unknown[], countDocuments: boolean): 
   return count;
 }
 
-/** An image of a request past ANTHROPIC_MANY_IMAGES, as a note when it is
- *  over the lower side limit; the image itself otherwise. */
 function withinManyImagesLimit(image: Block, limits: ImageLimits): Block {
   const source = image.source;
   if (!isRecord(source) || source.type !== 'base64') return image;

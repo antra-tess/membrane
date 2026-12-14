@@ -1249,9 +1249,8 @@ function anthropicUrlImage(url: string): Anthropic.ImageBlockParam | Anthropic.T
  * empty, for the caller to drop, unless it's the final turn and dropping it
  * would change the request's final role.
  *
- * A base64 or `data:` URL image over the Claude API's 10 MB or 8000 px goes
- * as a note. Limits that depend on the whole request or the platform (the
- * lower side limit past 20 images, Bedrock's 5 MB) are the caller's to apply.
+ * An image over 10 MiB or 8000 px goes as a note; the past-20-images and
+ * Bedrock limits are the caller's.
  */
 export function toAnthropicContent(
   blocks: ContentBlock[],

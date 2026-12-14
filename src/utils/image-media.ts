@@ -55,18 +55,11 @@ export function isAcceptedImage(data: unknown): boolean {
   return format !== undefined && (RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType>).has(format);
 }
 
-/** The largest image the Claude API takes, counted on its base64 data
- *  (platform.claude.com/docs/en/build-with-claude/vision: 10 MB on the Claude
- *  API, 5 MB on Amazon Bedrock). The Claude API counts binary megabytes: its
- *  refusal reads "image exceeds 10 MB maximum: 10725484 bytes > 10485760
- *  bytes". Bedrock's is kept at the smaller, decimal reading. Over it the API
- *  refuses the whole request, every later request too while the image stays
- *  in history. */
+/** Per-image limits from platform.claude.com/docs/en/build-with-claude/vision,
+ *  on the base64 data. The Claude API's refusal counts 10485760 bytes;
+ *  Bedrock's 5 MB is kept at the smaller, decimal reading. */
 export const ANTHROPIC_MAX_IMAGE_BASE64 = 10 * 1024 * 1024;
 export const BEDROCK_MAX_IMAGE_BASE64 = 5_000_000;
-/** The same page's pixel limits: 8000 px per side, and 3000 px per side for
- *  every image of a request with more than 20 images (image and document
- *  blocks on Amazon Bedrock and Google Cloud). */
 export const ANTHROPIC_MAX_IMAGE_SIDE = 8000;
 export const ANTHROPIC_MANY_IMAGES = 20;
 export const ANTHROPIC_MANY_IMAGES_MAX_SIDE = 3000;
