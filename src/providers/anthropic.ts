@@ -1447,14 +1447,8 @@ interface SummedUsage {
   [key: string]: unknown;
 }
 
-/**
- * With the API's server-side fallback, a request the requested model refused
- * and a fallback model answered lists each attempt in `usage.iterations`,
- * while the top-level counts are the last attempt's only. Every attempt is
- * billed, so a usage with two or more attempts is reported as their sum, and
- * the model as the last attempt's, the one that answered; `iterations` is
- * kept. Undefined for any other usage, which is reported as it is.
- */
+/** A server-side fallback lists each billed attempt in `usage.iterations`,
+ *  but its top-level counts are the answering (last) attempt's only. */
 function summedIterations(usage: unknown): { usage: SummedUsage; iterations: unknown[]; model?: string } | undefined {
   if (!isRecord(usage) || !Array.isArray(usage.iterations)) return undefined;
   const attempts = usage.iterations.filter(isRecord);
