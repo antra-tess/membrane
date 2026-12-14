@@ -593,6 +593,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       // Accumulate response metadata from SSE events directly, so we can
       // skip finalMessage() and its variable-latency connection teardown.
       let model = '';
+      let usageIterations: unknown[] | undefined;
       let inputTokens = 0;
       let outputTokens = 0;
       let inputReported = false;
@@ -844,6 +845,21 @@ export class AnthropicAdapter implements ProviderAdapter {
           if (deltaUsage.cache_read_input_tokens != null) {
             cacheReadTokens = deltaUsage.cache_read_input_tokens;
           }
+          const summed = summedIterations(deltaUsage);
+          if (summed) {
+            const u = summed.usage;
+            inputTokens = u.input_tokens; inputReported = true;
+            outputTokens = u.output_tokens; outputReported = true;
+            cacheCreationTokens = u.cache_creation_input_tokens;
+            cacheReadTokens = u.cache_read_input_tokens;
+            if (u.cache_creation) {
+              hasCacheCreationBreakdown = true;
+              cacheCreation5mTokens = u.cache_creation.ephemeral_5m_input_tokens;
+              cacheCreation1hTokens = u.cache_creation.ephemeral_1h_input_tokens;
+            }
+            usageIterations = summed.iterations;
+            if (summed.model) model = summed.model;
+          }
           break;
         } else {
           // An event type this loop doesn't read (pings never reach it). The
@@ -919,6 +935,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             } : {}),
             ...(inferenceGeo ? { inference_geo: inferenceGeo } : {}),
             ...(serviceTier ? { service_tier: serviceTier } : {}),
+            ...(usageIterations ? { iterations: usageIterations } : {}),
           },
           ...(Array.isArray(inputTransformations) ? { input_transformations: inputTransformations } : {}),
           ...(messageId ? { id: messageId } : {}),
@@ -1078,6 +1095,9 @@ export class AnthropicAdapter implements ProviderAdapter {
     // `_request_id`, so it never reached a serialized raw response.
     const requestId = sdkRequestId(response, '_request_id');
     const responseId = typeof response.id === 'string' && response.id ? response.id : undefined;
+    const summed = summedIterations(response.usage);
+    const usage = (summed?.usage ?? response.usage) as Anthropic.Usage;
+    const answered = summed ? { ...response, usage, ...(summed.model ? { model: summed.model } : {}) } : response;
     return {
       ...(responseId ? { responseId } : {}),
       ...(requestId ? { requestId } : {}),
@@ -1087,20 +1107,20 @@ export class AnthropicAdapter implements ProviderAdapter {
       ...readRefusalCategory(response.stop_reason, (response as { stop_details?: unknown }).stop_details),
       stopSequence: response.stop_sequence ?? undefined,
       usage: {
-        inputTokens: response.usage.input_tokens,
-        outputTokens: response.usage.output_tokens,
-        cacheCreationTokens: (response.usage as any).cache_creation_input_tokens,
-        ...cacheCreation1h((response.usage as any).cache_creation),
-        cacheReadTokens: (response.usage as any).cache_read_input_tokens,
+        inputTokens: usage.input_tokens,
+        outputTokens: usage.output_tokens,
+        cacheCreationTokens: (usage as any).cache_creation_input_tokens,
+        ...cacheCreation1h((usage as any).cache_creation),
+        cacheReadTokens: (usage as any).cache_read_input_tokens,
       },
-      ...unreportedUsage(response.usage?.input_tokens, response.usage?.output_tokens),
+      ...unreportedUsage(usage?.input_tokens, usage?.output_tokens),
       ...readInputTransformations(
         (response as { input_transformations?: unknown }).input_transformations,
         (rawRequest as { messages?: unknown } | undefined)?.messages,
       ),
-      model: response.model,
+      model: answered.model,
       rawRequest,
-      raw: requestId ? { ...response, request_id: requestId } : response,
+      raw: requestId ? { ...answered, request_id: requestId } : answered,
     };
   }
 
@@ -1416,4 +1436,53 @@ export function fromAnthropicContent(blocks: Anthropic.ContentBlock[]): ContentB
   }
   
   return result;
+}
+
+interface SummedUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens: number;
+  cache_read_input_tokens: number;
+  cache_creation?: { ephemeral_5m_input_tokens: number; ephemeral_1h_input_tokens: number };
+  [key: string]: unknown;
+}
+
+/**
+ * With the API's server-side fallback, a request the requested model refused
+ * and a fallback model answered lists each attempt in `usage.iterations`,
+ * while the top-level counts are the last attempt's only. Every attempt is
+ * billed, so a usage with two or more attempts is reported as their sum, and
+ * the model as the last attempt's, the one that answered; `iterations` is
+ * kept. Undefined for any other usage, which is reported as it is.
+ */
+function summedIterations(usage: unknown): { usage: SummedUsage; iterations: unknown[]; model?: string } | undefined {
+  if (!isRecord(usage) || !Array.isArray(usage.iterations)) return undefined;
+  const attempts = usage.iterations.filter(isRecord);
+  if (attempts.length < 2) return undefined;
+  const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  const sum = (read: (attempt: Record<string, unknown>) => unknown) =>
+    attempts.reduce((total, attempt) => total + count(read(attempt)), 0);
+  const creation = (attempt: Record<string, unknown>) => (isRecord(attempt.cache_creation) ? attempt.cache_creation : {});
+  const last = attempts[attempts.length - 1]!;
+  return {
+    usage: {
+      ...usage,
+      input_tokens: sum((a) => a.input_tokens),
+      output_tokens: sum((a) => a.output_tokens),
+      cache_creation_input_tokens: sum((a) => a.cache_creation_input_tokens),
+      cache_read_input_tokens: sum((a) => a.cache_read_input_tokens),
+      ...(attempts.some((a) => isRecord(a.cache_creation)) ? {
+        cache_creation: {
+          ephemeral_5m_input_tokens: sum((a) => creation(a).ephemeral_5m_input_tokens),
+          ephemeral_1h_input_tokens: sum((a) => creation(a).ephemeral_1h_input_tokens),
+        },
+      } : {}),
+    },
+    iterations: usage.iterations,
+    ...(typeof last.model === 'string' && last.model ? { model: last.model } : {}),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
