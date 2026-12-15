@@ -386,11 +386,7 @@ function isStopToken(value: unknown): value is string {
   return typeof value === 'string' && value !== '';
 }
 
-/**
- * Feeds one round's chunks to `parser` up to the first stop. Only a stop's
- * worth of text is searched again per chunk: slicing the text so far would copy
- * all of it, conversation prefill included, on every chunk.
- */
+/** Feeds one round's chunks to `parser` up to the first stop, searching only the text a stop could still end in. */
 function parseUpToStop(parser: StreamParser, stops: readonly string[]) {
   const overlap = Math.max(0, ...stops.map((stop) => stop.length - 1));
   let tail = '';

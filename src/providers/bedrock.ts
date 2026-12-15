@@ -828,7 +828,7 @@ export class BedrockAdapter implements ProviderAdapter {
             }
           }
 
-          buffer = buffer.subarray(totalLength);
+          buffer = buffer.slice(totalLength);
           if (sawTerminalEvent) break read;
         }
       }

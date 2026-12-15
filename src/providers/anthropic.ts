@@ -589,8 +589,8 @@ export class AnthropicAdapter implements ProviderAdapter {
         headers: live,
         maxRetries: 0,
       });
-      // The SDK parses a tool call's whole argument text again on every fragment,
-      // for a snapshot this loop never reads. Without the block in its snapshot, it doesn't.
+      // The SDK parses a tool call's arguments from the start on every fragment, for a
+      // snapshot nothing reads. It can't once the call's block isn't in the snapshot.
       stream.on?.('streamEvent', (event, snapshot) => {
         if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') {
           snapshot.content[snapshot.content.length - 1] = { type: 'text', text: '', citations: null };
