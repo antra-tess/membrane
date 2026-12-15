@@ -539,6 +539,8 @@ export class SSELineParser {
 
   feed(chunk: string): string[] {
     this.buffer += chunk;
+    // No line ends in this chunk: a long line (an image) isn't split again for each one.
+    if (!chunk.includes('\n')) return [];
     const results: string[] = [];
 
     const lines = this.buffer.split('\n');

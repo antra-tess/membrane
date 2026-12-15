@@ -84,10 +84,8 @@ const serverCalls: Array<[string, Record<string, unknown>]> = [
 const serverCallWithoutInput = { type: 'server_tool_use', id: 'srvtoolu_zz_t', name: 'web_search' };
 
 /**
- * The SDK's MessageStream parses every tool block's argument buffer as it
- * grows, so a fragment that left one invalid throws there, before the
- * adapter. The three streams it doesn't deliver are marked; Bedrock reads its
- * stream itself.
+ * The SDK's MessageStream throws on the last of these, before the adapter.
+ * Bedrock reads its stream itself.
  */
 const outOfOrder: Array<[name: string, events: unknown[], markedCalls: Array<{ id: string; unparseableInput: string }>, eventsKeptFromBreak: number, bedrockReportedCalls: string[]]> = [
   ['a start while a block is open',
@@ -130,14 +128,13 @@ const outOfOrder: Array<[name: string, events: unknown[], markedCalls: Array<{ i
   ['a delta of another type carrying partial_json',
     [toolStart(0, 'toolu_zz_a'), { type: 'content_block_delta', index: 0, delta: { type: 'zz_delta', partial_json: '{"query":"x"}' } }, blockStop(0)],
     [{ id: 'toolu_zz_a', unparseableInput: '' }], 2, ['toolu_zz_a']],
-  // The SDK doesn't deliver these two: it parses the call's buffer and throws.
   ['an input_json_delta with no partial_json',
     [toolStart(0, 'toolu_zz_a'), { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta' } }, blockStop(0)],
     [{ id: 'toolu_zz_a', unparseableInput: '' }], 2, ['toolu_zz_a']],
   ['arguments under another key',
     [toolStart(0, 'toolu_zz_a'), { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', json: '{"query":"x"}' } }, blockStop(0)],
     [{ id: 'toolu_zz_a', unparseableInput: '' }], 2, ['toolu_zz_a']],
-  // Nor this one: it reads the delta's type first.
+  // The SDK doesn't deliver this one: it reads the delta's type first.
   ['a delta event with no delta',
     [toolStart(0, 'toolu_zz_a'), { type: 'content_block_delta', index: 0 }, blockStop(0)],
     [{ id: 'toolu_zz_a', unparseableInput: '' }], 2, ['toolu_zz_a']],

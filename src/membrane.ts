@@ -386,21 +386,31 @@ function isStopToken(value: unknown): value is string {
   return typeof value === 'string' && value !== '';
 }
 
-function parseUpToStop(
-  parser: StreamParser,
-  chunk: string,
-  checkFrom: number,
-  stops: readonly string[],
-): { found: { stop: string; at: number } | undefined; head: string; emissions: ProcessChunkResult['emissions'] } {
-  const before = parser.getAccumulated();
-  const text = before + chunk;
-  // A provider applying the request's stops ends at the earliest one, whatever
-  // order they're listed in.
-  const found = firstStop(text.slice(checkFrom), stops);
-  if (!found) return { found, head: text, emissions: parser.processChunk(chunk).emissions };
-  const cut = checkFrom + found.at;
-  const taken = chunk.slice(0, Math.max(0, cut - before.length));
-  return { found, head: text.slice(0, cut), emissions: taken ? parser.processChunk(taken).emissions : [] };
+/**
+ * Feeds one round's chunks to `parser` up to the first stop. Only a stop's
+ * worth of text is searched again per chunk: slicing the text so far would copy
+ * all of it, conversation prefill included, on every chunk.
+ */
+function parseUpToStop(parser: StreamParser, stops: readonly string[]) {
+  const overlap = Math.max(0, ...stops.map((stop) => stop.length - 1));
+  let tail = '';
+  return (chunk: string): { found?: { stop: string; head: string }; emissions: ProcessChunkResult['emissions'] } => {
+    const recent = tail + chunk;
+    // A provider applying the request's stops ends at the earliest one, whatever
+    // order they're listed in.
+    const found = firstStop(recent, stops);
+    if (!found) {
+      tail = recent.slice(Math.max(0, recent.length - overlap));
+      return { emissions: parser.processChunk(chunk).emissions };
+    }
+    const before = parser.getAccumulated();
+    const cut = found.at - tail.length;
+    const taken = chunk.slice(0, Math.max(0, cut));
+    return {
+      found: { stop: found.stop, head: (before + taken).slice(0, before.length + cut) },
+      emissions: taken ? parser.processChunk(taken).emissions : [],
+    };
+  };
 }
 
 function resolveRetryConfig(given: MembraneConfig['retry']): RetryConfig {
@@ -907,6 +917,7 @@ export class Membrane {
         let truncatedAccumulated: string | null = null;
 
         const streamedFrom = parser.getAccumulated().length;
+        const parseChunk = parseUpToStop(parser, prefillResult.stopSequences);
 
         let typedCallbacks = false;
         let sawChunk = false;
@@ -957,10 +968,10 @@ export class Membrane {
                 onChunk?.(chunk, { type: 'thinking', visible: false, blockIndex: tracker.blockIndex });
                 return;
               }
-              const { found, head, emissions } = parseUpToStop(parser, chunk, streamedFrom, prefillResult.stopSequences);
+              const { found, emissions } = parseChunk(chunk);
               if (found) {
                 detectedStopSequence = found.stop;
-                truncatedAccumulated = head;
+                truncatedAccumulated = found.head;
               }
               forward(emissions);
             },
@@ -3045,6 +3056,7 @@ export class Membrane {
         let detectedStopSequence: string | null = null;
         let truncatedAccumulated: string | null = null;
         const streamedFrom = parser.getAccumulated().length;
+        const parseChunk = parseUpToStop(parser, prefillResult.stopSequences);
         const roundFidelity = buildFidelity.copy();
 
         let typedCallbacks = false;
@@ -3095,10 +3107,10 @@ export class Membrane {
                 if (emitTokens) stream.emit({ type: 'tokens', content: chunk, meta: { type: 'thinking', visible: false, blockIndex: tracker.blockIndex } });
                 return;
               }
-              const { found, head, emissions } = parseUpToStop(parser, chunk, streamedFrom, prefillResult.stopSequences);
+              const { found, emissions } = parseChunk(chunk);
               if (found) {
                 detectedStopSequence = found.stop;
-                truncatedAccumulated = head;
+                truncatedAccumulated = found.head;
               }
               forward(emissions);
             },

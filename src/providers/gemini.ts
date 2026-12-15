@@ -338,7 +338,9 @@ export class GeminiAdapter implements ProviderAdapter {
           const { done, value } = await reader.read();
           if (done) break;
 
-          buffer += decoder.decode(value, { stream: true });
+          const chunk = decoder.decode(value, { stream: true });
+          buffer += chunk;
+          if (!chunk.includes('\n')) continue;
           const lines = buffer.split('\n');
           buffer = lines.pop() ?? '';
 
