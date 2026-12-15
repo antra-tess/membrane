@@ -1,1 +1,1 @@
-- When the API's server-side fallback answers, the Anthropic adapter reports `usage` as the sum over every billed attempt in `usage.iterations`, not the answering attempt's alone, and `model` as the answering model.
+- When the API's server-side fallback takes over mid-stream, the Anthropic adapter reports the model that answered and that attempt's input tokens, not the declining model's, and `raw.usage.iterations` keeps the API's record of each attempt.
