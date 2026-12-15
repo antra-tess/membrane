@@ -7,7 +7,7 @@
 
 import { hasNonEmptyText, stripEmptyTextBlocks } from './empty-text.js';
 import {
-  ANTHROPIC_MANY_IMAGES, ANTHROPIC_MANY_IMAGES_MAX_SIDE, ANTHROPIC_MAX_IMAGE_BASE64, ANTHROPIC_MAX_IMAGE_SIDE,
+  ANTHROPIC_IMAGE_LIMITS, ANTHROPIC_MANY_IMAGES, ANTHROPIC_MANY_IMAGES_MAX_SIDE,
   RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest, type ImageLimits,
 } from './image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from './mcp-media.js';
@@ -61,8 +61,6 @@ interface Layout {
   imageLimits?: ImageLimits;
 }
 
-const DEFAULT_IMAGE_LIMITS: ImageLimits = { maxBase64Length: ANTHROPIC_MAX_IMAGE_BASE64, maxSide: ANTHROPIC_MAX_IMAGE_SIDE };
-
 /** Image blocks a built request sends, tool results' included, and document
  *  blocks where the platform counts them too. */
 function wireMediaCount(messages: readonly unknown[], countDocuments: boolean): number {
@@ -77,14 +75,6 @@ function wireMediaCount(messages: readonly unknown[], countDocuments: boolean): 
   };
   for (const message of messages) if (isRecord(message)) visit(message.content);
   return count;
-}
-
-function withinManyImagesLimit(image: Block, limits: ImageLimits): Block {
-  const source = image.source;
-  if (!isRecord(source) || source.type !== 'base64') return image;
-  const checked = imageForRequest(source.data, source.media_type, RASTER_IMAGE_TYPES, limits);
-  if (!checked.placeholder) return image;
-  return image.cache_control ? { ...checked.placeholder, cache_control: image.cache_control } : checked.placeholder;
 }
 
 function wireSource(source: Block, apiOrder: boolean, options: { label?: unknown; mediaTypeLast?: boolean } = {}): Block {
@@ -105,7 +95,7 @@ function wireImage(block: Block, fields: readonly string[], onPlaceholder: () =>
     return fields.includes('cache_control') && block.cache_control ? { ...note, cache_control: block.cache_control } : note;
   };
   if (source.type === 'url') {
-    const image = urlImageForRequest(source.url as string, layout.imageLimits ?? DEFAULT_IMAGE_LIMITS);
+    const image = urlImageForRequest(source.url as string, layout.imageLimits ?? ANTHROPIC_IMAGE_LIMITS);
     if (image.placeholder) return placeholder(image.placeholder);
     built.source = image.data
       ? { type: 'base64', media_type: image.mediaType, data: image.data }
@@ -113,7 +103,7 @@ function wireImage(block: Block, fields: readonly string[], onPlaceholder: () =>
     return built;
   }
   if (source.type !== 'base64') return built;
-  const image = imageForRequest(source.data, source.media_type ?? source.mediaType, RASTER_IMAGE_TYPES, layout.imageLimits ?? DEFAULT_IMAGE_LIMITS);
+  const image = imageForRequest(source.data, source.media_type ?? source.mediaType, RASTER_IMAGE_TYPES, layout.imageLimits ?? ANTHROPIC_IMAGE_LIMITS);
   if (image.placeholder) return placeholder(image.placeholder);
   built.source = wireSource(source, layout.apiOrder, { label: image.mediaType, mediaTypeLast: layout.imageMediaTypeLast });
   return built;
@@ -196,38 +186,25 @@ export function anthropicWireMessages(
     countDocuments?: boolean;
   } = {},
 ): unknown[] {
-  const imageLimits: ImageLimits = { maxBase64Length: options.maxImageBase64 ?? ANTHROPIC_MAX_IMAGE_BASE64, maxSide: ANTHROPIC_MAX_IMAGE_SIDE };
-  const top: Layout = { apiOrder: false, imageMediaTypeLast: options.imageMediaTypeLast === true, imageLimits };
-  const nested: Layout = { ...top, apiOrder: options.nestedInApiOrder === true };
-  const built = buildWireMessages(messages, options, top, nested);
-  // The many-images limit counts what the request sends, so it is applied to
-  // the built request: images already replaced or dropped don't count.
-  const countDocuments = options.countDocuments === true;
-  if (wireMediaCount(built, countDocuments) <= ANTHROPIC_MANY_IMAGES) return built;
-  const many: ImageLimits = {
-    maxSide: ANTHROPIC_MANY_IMAGES_MAX_SIDE,
-    sideReason: `(a request with more than ${ANTHROPIC_MANY_IMAGES} ${countDocuments ? 'image and document blocks' : 'images'} takes ${ANTHROPIC_MANY_IMAGES_MAX_SIDE})`,
+  const build = (imageLimits: ImageLimits) => {
+    const altered: unknown[] = [];
+    const top: Layout = { apiOrder: false, imageMediaTypeLast: options.imageMediaTypeLast === true, imageLimits };
+    const nested: Layout = { ...top, apiOrder: options.nestedInApiOrder === true };
+    return { altered, messages: buildWireMessages(messages, { finish: options.finish, onContentAltered: (block) => altered.push(block) }, top, nested) };
   };
-  return built.map((message) => {
-    if (!isRecord(message) || !Array.isArray(message.content)) return message;
-    return {
-      ...message,
-      content: (message.content as Block[]).map((block) => {
-        const original = blockBuiltFrom(block);
-        let capped = block;
-        if (block.type === 'image') {
-          capped = withinManyImagesLimit(block, many);
-        } else if (block.type === 'tool_result' && Array.isArray(block.content)) {
-          const content = (block.content as Block[]).map((item) => (isRecord(item) && item.type === 'image' ? withinManyImagesLimit(item, many) : item));
-          if (content.some((item, i) => item !== (block.content as Block[])[i])) capped = { ...block, content };
-        }
-        if (capped === block) return block;
-        options.onContentAltered?.(original);
-        originalOfBuilt.set(capped, original);
-        return capped;
-      }),
-    };
-  });
+  const limits: ImageLimits = { ...ANTHROPIC_IMAGE_LIMITS, ...(options.maxImageBase64 ? { maxBase64Length: options.maxImageBase64 } : {}) };
+  let built = build(limits);
+  // The many-images limit counts what the request sends, so not an image already replaced or dropped.
+  const countDocuments = options.countDocuments === true;
+  if (wireMediaCount(built.messages, countDocuments) > ANTHROPIC_MANY_IMAGES) {
+    built = build({
+      ...limits,
+      maxSide: ANTHROPIC_MANY_IMAGES_MAX_SIDE,
+      sideReason: `(a request with more than ${ANTHROPIC_MANY_IMAGES} ${countDocuments ? 'image and document blocks' : 'images'} takes ${ANTHROPIC_MANY_IMAGES_MAX_SIDE})`,
+    });
+  }
+  for (const block of built.altered) options.onContentAltered?.(block);
+  return built.messages;
 }
 
 function buildWireMessages(

@@ -56,11 +56,13 @@ export function isAcceptedImage(data: unknown): boolean {
 }
 
 /** Per-image limits from platform.claude.com/docs/en/build-with-claude/vision,
- *  on the base64 data. The Claude API's refusal counts 10485760 bytes;
- *  Bedrock's 5 MB is kept at the smaller, decimal reading. */
+ *  on the base64 data. The Claude API counts binary megabytes ("image exceeds
+ *  10 MB maximum: 10725484 bytes > 10485760 bytes"); Bedrock's 5 MB is kept
+ *  at the smaller, decimal reading. */
 export const ANTHROPIC_MAX_IMAGE_BASE64 = 10 * 1024 * 1024;
 export const BEDROCK_MAX_IMAGE_BASE64 = 5_000_000;
 export const ANTHROPIC_MAX_IMAGE_SIDE = 8000;
+export const ANTHROPIC_IMAGE_LIMITS: ImageLimits = { maxBase64Length: ANTHROPIC_MAX_IMAGE_BASE64, maxSide: ANTHROPIC_MAX_IMAGE_SIDE };
 export const ANTHROPIC_MANY_IMAGES = 20;
 export const ANTHROPIC_MANY_IMAGES_MAX_SIDE = 3000;
 
