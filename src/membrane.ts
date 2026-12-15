@@ -1806,8 +1806,9 @@ export class Membrane {
   }
 
   // Not AbortSignal.any: a signal from any() that holds a listener stays alive
-  // until a source aborts, so it kept each request reachable from a
-  // long-lived caller signal. The call runs release() once it ends.
+  // until a source aborts, so a custom adapter that never removes its listener
+  // kept each request reachable from a long-lived caller signal. The call runs
+  // release() once it ends.
   private wireReceiptGuard(callerSignal: AbortSignal | undefined) {
     const controller = new AbortController();
     const state: { failure?: { error: unknown } } = {};
