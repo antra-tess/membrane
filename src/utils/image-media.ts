@@ -133,33 +133,23 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
     };
   }
   const { maxBase64Length = Infinity, maxSide = Infinity } = limits;
-  if (data.length > maxBase64Length) {
-    const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
-    console.warn(`[membrane] image block stripped: ${mb(data.length)} of base64, over the ${mb(maxBase64Length)} limit`);
+  const tooLarge = (is: string, over: string, why = '') => {
+    console.warn(`[membrane] image block stripped: ${is}, over ${over}${why}`);
     return {
       placeholder: {
-        type: 'text',
+        type: 'text' as const,
         text:
-          `[system: an image that belongs here was NOT shown to you — it is ${mb(data.length)} of base64, ` +
-          `over the ${mb(maxBase64Length)} this request can carry. You are not seeing this image. ` +
-          'If it matters, ask for a smaller copy.]',
+          `[system: an image that belongs here was NOT shown to you — it is ${is}, over the ${over} this request can carry${why}. ` +
+          'You are not seeing this image. If it matters, ask for a smaller copy.]',
       },
     };
-  }
+  };
+  const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+  if (data.length > maxBase64Length) return tooLarge(`${mb(data.length)} of base64`, mb(maxBase64Length));
   const format = formatOf(data);
   const size = maxSide < Infinity && format ? imageDimensions(data) : undefined;
   if (size && Math.max(size.width, size.height) > maxSide) {
-    const why = limits.sideReason ? ` ${limits.sideReason}` : '';
-    console.warn(`[membrane] image block stripped: ${size.width}x${size.height} px, over ${maxSide} px per side${why}`);
-    return {
-      placeholder: {
-        type: 'text',
-        text:
-          `[system: an image that belongs here was NOT shown to you — it is ${size.width}x${size.height} px, ` +
-          `over the ${maxSide} px per side this request can carry${why}. You are not seeing this image. ` +
-          'If it matters, ask for a smaller copy.]',
-      },
-    };
+    return tooLarge(`${size.width}x${size.height} px`, `${maxSide} px per side`, limits.sideReason && ` ${limits.sideReason}`);
   }
   if (format && (accepted as ReadonlySet<ImageMediaType>).has(format)) return { mediaType: format as T };
   const label = typeof declared === 'string' && declared !== ''
