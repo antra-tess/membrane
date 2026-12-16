@@ -6,7 +6,7 @@ import { OpenAIResponsesFormatter } from '../../src/formatters/openai-responses.
 import { AnthropicAdapter, toAnthropicContent } from '../../src/providers/anthropic.js';
 import { OpenAIResponsesAdapter } from '../../src/providers/openai-responses.js';
 import { formatToolResultsForSplitTurn } from '../../src/utils/tool-parser.js';
-import { imageForRequest, imageDimensions, GEMINI_IMAGE_TYPES, RASTER_IMAGE_TYPES } from '../../src/utils/image-media.js';
+import { imageForRequest, GEMINI_IMAGE_TYPES, RASTER_IMAGE_TYPES } from '../../src/utils/image-media.js';
 import { BedrockAdapter } from '../../src/providers/bedrock.js';
 import { openAIImagePart } from '../../src/providers/utils.js';
 import type { ContentBlock, NormalizedMessage, NormalizedRequest, ProviderAdapter } from '../../src/types/index.js';
@@ -334,8 +334,8 @@ describe('an image over the provider\'s size limit', () => {
 
   it('becomes a placeholder naming both sizes, at the limit it is still sent', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(imageForRequest(pngOf(1000), 'image/png', RASTER_IMAGE_TYPES, { maxBase64Length: 1000 })).toEqual({ mediaType: 'image/png' });
-    const { mediaType, placeholder } = imageForRequest(pngOf(10_700_000), 'image/png', RASTER_IMAGE_TYPES, { maxBase64Length: 10_000_000 });
+    expect(imageForRequest(pngOf(1000), 'image/png', RASTER_IMAGE_TYPES, 1000)).toEqual({ mediaType: 'image/png' });
+    const { mediaType, placeholder } = imageForRequest(pngOf(10_700_000), 'image/png', RASTER_IMAGE_TYPES, 10_000_000);
     expect(mediaType).toBeUndefined();
     expect(placeholder?.text).toContain('NOT shown to you — it is 10.7 MB of base64, over the 10.0 MB this request can carry.');
     expect(warn).toHaveBeenCalledTimes(1);
@@ -356,7 +356,7 @@ describe('an image over the provider\'s size limit', () => {
     expect(JSON.stringify(built.messages).match(/over the 10\.5 MB this request can carry/g)).toHaveLength(2);
   });
 
-  it('holds a data: URL image to the same limits, on both adapters and in toAnthropicContent', () => {
+  it('holds a data: URL image to the same limit on both adapters, and every image in toAnthropicContent', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const url = (length: number) => ({ type: 'image', source: { type: 'url', url: `data:image/png;base64,${pngOf(length)}` } });
     const messages = (block: unknown) => [
@@ -370,8 +370,10 @@ describe('an image over the provider\'s size limit', () => {
     const bedrock = (new BedrockAdapter({ region: 'us-east-1', accessKeyId: 'zz-key-id', secretAccessKey: 'zz-secret' }) as any).buildRequest({ model: 'claude-sonnet-4-5', messages: messages(url(5_000_001)) });
     expect(imagesIn(bedrock.messages)).toHaveLength(0);
     expect(JSON.stringify(bedrock.messages).match(/over the 5\.0 MB this request can carry/g)).toHaveLength(2);
-    const content = toAnthropicContent([{ type: 'image', source: { type: 'url', url: `data:image/png;base64,${pngOf(10_485_761)}` } } as never]);
-    expect(content).toEqual([expect.objectContaining({ type: 'text', text: expect.stringContaining('over the 10.5 MB this request can carry') })]);
+    const big = { type: 'image', source: { type: 'base64', mediaType: 'image/png', data: pngOf(10_485_761) } };
+    const content = toAnthropicContent([url(10_485_761), big, { type: 'tool_result', toolUseId: 'shot_1', content: [big] }] as never);
+    expect(imagesIn(content)).toHaveLength(0);
+    expect(JSON.stringify(content).match(/over the 10\.5 MB this request can carry/g)).toHaveLength(3);
   });
 
   it('is left out of a Bedrock request over 5 MB', () => {
@@ -383,116 +385,5 @@ describe('an image over the provider\'s size limit', () => {
     ] });
     expect(imagesIn(built.messages).map((i) => i.source.data.length)).toEqual([5_000_000]);
     expect(JSON.stringify(built.messages)).toContain('over the 5.0 MB this request can carry');
-  });
-});
-
-describe('an image over the provider\'s pixel limits', () => {
-  const b64 = (buf: Buffer) => buf.toString('base64');
-  const u16be = (n: number) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
-  const u16le = (n: number) => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; };
-  const u24le = (n: number) => { const b = Buffer.alloc(3); b.writeUIntLE(n, 0, 3); return b; };
-  const u32 = (n: number, le = false) => { const b = Buffer.alloc(4); le ? b.writeUInt32LE(n) : b.writeUInt32BE(n); return b; };
-  const png = (w: number, h: number) => b64(Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), u32(13), Buffer.from('IHDR'), u32(w), u32(h), Buffer.alloc(9)]));
-  const gif = (w: number, h: number) => b64(Buffer.concat([Buffer.from('GIF89a'), u16le(w), u16le(h), Buffer.alloc(8)]));
-  const riff = (chunk: string, body: Buffer) => b64(Buffer.concat([Buffer.from('RIFF'), u32(0, true), Buffer.from('WEBP'), Buffer.from(chunk), u32(body.length, true), body]));
-  const vp8 = (w: number, h: number) => riff('VP8 ', Buffer.concat([Buffer.alloc(3), Buffer.from([0x9d, 0x01, 0x2a]), u16le(w), u16le(h), Buffer.alloc(4)]));
-  const vp8l = (w: number, h: number) => riff('VP8L', Buffer.concat([Buffer.from([0x2f]), u32(((w - 1) | ((h - 1) << 14)) >>> 0, true), Buffer.alloc(5)]));
-  const vp8x = (w: number, h: number) => riff('VP8X', Buffer.concat([Buffer.alloc(4), u24le(w - 1), u24le(h - 1), Buffer.alloc(4)]));
-  const segment = (marker: number, body: Buffer) => Buffer.concat([Buffer.from([0xff, marker]), u16be(body.length + 2), body]);
-  const jpeg = (w: number, h: number, padding = 0) => {
-    const app1s: Buffer[] = [];
-    for (let left = padding; left > 0; left -= 65_000) app1s.push(segment(0xe1, Buffer.alloc(Math.min(left, 65_000))));
-    return b64(Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1')),
-      ...app1s, segment(0xdb, Buffer.alloc(65)),
-      segment(0xc2, Buffer.concat([Buffer.from([8]), u16be(h), u16be(w), Buffer.from([1, 1, 0x11, 0])])), Buffer.from([0xff, 0xd9])]));
-  };
-
-  it.each([
-    ['PNG', png], ['GIF', gif], ['WebP VP8', vp8], ['WebP VP8L', vp8l], ['WebP VP8X', vp8x], ['JPEG', (w: number, h: number) => jpeg(w, h)],
-    ['JPEG whose frame header comes after 130 KB of EXIF', (w: number, h: number) => jpeg(w, h, 130_000)],
-  ] as const)('reads %s width and height from the header, and holds it to the side limit', (_name, make) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(imageDimensions(make(8000, 1200))).toEqual({ width: 8000, height: 1200 });
-    expect(imageDimensions(make(640, 8001))).toEqual({ width: 640, height: 8001 });
-    expect(imageForRequest(make(8000, 1200), undefined, RASTER_IMAGE_TYPES, { maxSide: 8000 }).placeholder).toBeUndefined();
-    const { mediaType, placeholder } = imageForRequest(make(640, 8001), undefined, RASTER_IMAGE_TYPES, { maxSide: 8000 });
-    expect(mediaType).toBeUndefined();
-    expect(placeholder?.text).toContain('NOT shown to you — it is 640x8001 px, over the 8000 px per side this request can carry.');
-    expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('lets an image whose header holds no size through', () => {
-    expect(imageDimensions(PNG.slice(0, 12))).toBeUndefined();
-    expect(imageForRequest(base64([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg', RASTER_IMAGE_TYPES, { maxSide: 1 })).toEqual({ mediaType: 'image/jpeg' });
-  });
-
-  const anthropic = () => new AnthropicAdapter({ apiKey: 'test-key', cacheKeepalive: { enabled: false } });
-  const img = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
-
-  it('holds an Anthropic request to 8000 px per side, in a tool result too', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const built = (anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: [
-      { role: 'user', content: [img(png(8001, 10)), img(png(8000, 8000))] },
-      { role: 'assistant', content: [{ type: 'tool_use', id: 'shot_1', name: 'shot', input: {} }] },
-      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'shot_1', content: [img(png(10, 9000))] }] },
-    ] });
-    expect(imagesIn(built.messages).map((i) => imageDimensions(i.source.data))).toEqual([{ width: 8000, height: 8000 }]);
-    expect(JSON.stringify(built.messages).match(/over the 8000 px per side/g)).toHaveLength(2);
-  });
-
-  const doc = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64('%PDF-1.4') } };
-  const bedrock = () => new BedrockAdapter({ region: 'us-east-1', accessKeyId: 'zz-key-id', secretAccessKey: 'zz-secret' });
-  const sidesOf = (built: any) => imagesIn(built.messages).map((i) => Math.max(imageDimensions(i.source.data)!.width, imageDimensions(i.source.data)!.height));
-  /** `n` small images, a 3001 px one in a tool result, then `extra` blocks. */
-  const many = (n: number, extra: unknown[] = []) => [
-    { role: 'user', content: Array.from({ length: n }, () => img(png(100, 100))) },
-    { role: 'assistant', content: [{ type: 'tool_use', id: 'shot_1', name: 'shot', input: {} }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'shot_1', content: [img(png(3001, 10))] }, ...extra] },
-  ];
-
-  it('holds every image to 3000 px once a request sends more than 20 images, earlier turns and tool results counted', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(Math.max(...sidesOf((anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: many(19) })))).toBe(3001);
-    const over = (anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: many(20) });
-    expect(sidesOf(over)).toHaveLength(20);
-    expect(Math.max(...sidesOf(over))).toBe(100);
-    expect(JSON.stringify(over.messages)).toContain('it is 3001x10 px, over the 3000 px per side this request can carry (a request with more than 20 images takes 3000)');
-  });
-
-  it('counts documents toward the 20 on Bedrock, and not on the Claude API', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(Math.max(...sidesOf((anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: many(19, [doc]) })))).toBe(3001);
-    const onBedrock = (bedrock() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: many(19, [doc]) });
-    expect(Math.max(...sidesOf(onBedrock))).toBe(100);
-    expect(JSON.stringify(onBedrock.messages)).toContain('(a request with more than 20 image and document blocks takes 3000)');
-  });
-
-  it('counts only the images the request sends: one replaced by a note, or in an error result, is not counted', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const replaced = (anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: many(19, [img(NOT_AN_IMAGE)]) });
-    expect(Math.max(...sidesOf(replaced))).toBe(3001);
-    const errored = [
-      { role: 'assistant', content: [{ type: 'tool_use', id: 'shot_2', name: 'shot', input: {} }] },
-      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'shot_2', is_error: true, content: [img(png(100, 100))] }] },
-    ];
-    const withError = (anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: [...many(19), ...errored] });
-    expect(Math.max(...sidesOf(withError))).toBe(3001);
-  });
-
-  it('the 21st image turns an earlier turn\'s large image, sent whole before, into a note', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const altered: unknown[] = [];
-    const photo = img(png(4032, 3024));
-    const turns = (n: number) => [
-      { role: 'user', content: [photo] },
-      { role: 'assistant', content: [{ type: 'text', text: 'seen' }] },
-      { role: 'user', content: Array.from({ length: n }, () => img(png(100, 100))) },
-    ];
-    const before = (anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: turns(19) }, (block: unknown) => altered.push(block));
-    expect(before.messages[0].content[0].type).toBe('image');
-    const after = (anthropic() as any).buildRequest({ model: 'claude-sonnet-4-5', messages: turns(20) }, (block: unknown) => altered.push(block));
-    expect(after.messages[0].content[0]).toMatchObject({ type: 'text' });
-    expect(altered).toContain(photo);
   });
 });

@@ -4,7 +4,7 @@ import { assertMessagePrefillSupported } from './request-capabilities.js';
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
 import { stripEmptyTextBlocks, stripEmptyTextAfterPassthrough } from '../utils/empty-text.js';
 import { anthropicServerBlockFor, isAnthropicServerBlock, unpairedServerBlocks, type AnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
-import { ANTHROPIC_IMAGE_LIMITS, RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest, assertWithinByteBudget, shedImagesToFitByteBudget } from '../utils/image-media.js';
+import { ANTHROPIC_MAX_IMAGE_BASE64, RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest, assertWithinByteBudget, shedImagesToFitByteBudget } from '../utils/image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from '../utils/mcp-media.js';
 import { isUnsignedThinking } from '../utils/thinking-carriers.js';
 import { anthropicToolResultContent, anthropicWireMessages, blockBuiltFrom } from '../utils/anthropic-wire-blocks.js';
@@ -1212,13 +1212,13 @@ function withFlatToolAddition<T extends Record<string, unknown>>(block: T, repor
 /** The API refuses an image whose declared type doesn't match its bytes (a
  *  PNG tagged image/jpeg is a 400), and storage can lose or mislabel it. */
 function anthropicImage(data: string, declared: unknown): Anthropic.ImageBlockParam | Anthropic.TextBlockParam {
-  const image = imageForRequest(data, declared, RASTER_IMAGE_TYPES, ANTHROPIC_IMAGE_LIMITS);
+  const image = imageForRequest(data, declared, RASTER_IMAGE_TYPES, ANTHROPIC_MAX_IMAGE_BASE64);
   if (image.placeholder) return image.placeholder;
   return { type: 'image', source: { type: 'base64', media_type: image.mediaType, data } };
 }
 
 function anthropicUrlImage(url: string): Anthropic.ImageBlockParam | Anthropic.TextBlockParam {
-  const image = urlImageForRequest(url, ANTHROPIC_IMAGE_LIMITS);
+  const image = urlImageForRequest(url, ANTHROPIC_MAX_IMAGE_BASE64);
   if (image.placeholder) return image.placeholder;
   return image.data
     ? { type: 'image', source: { type: 'base64', media_type: image.mediaType!, data: image.data } }
@@ -1249,8 +1249,8 @@ function anthropicUrlImage(url: string): Anthropic.ImageBlockParam | Anthropic.T
  * empty, for the caller to drop, unless it's the final turn and dropping it
  * would change the request's final role.
  *
- * An image over 10 MiB or 8000 px goes as a note; the past-20-images and
- * Bedrock limits are the caller's.
+ * An image over 10 MiB of base64 goes as a note; Bedrock's lower limit is the
+ * caller's.
  */
 export function toAnthropicContent(
   blocks: ContentBlock[],

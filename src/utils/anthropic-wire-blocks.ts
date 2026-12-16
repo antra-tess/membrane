@@ -6,10 +6,7 @@
  */
 
 import { hasNonEmptyText, stripEmptyTextBlocks } from './empty-text.js';
-import {
-  ANTHROPIC_IMAGE_LIMITS, ANTHROPIC_MANY_IMAGES, ANTHROPIC_MANY_IMAGES_MAX_SIDE,
-  RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest, type ImageLimits,
-} from './image-media.js';
+import { ANTHROPIC_MAX_IMAGE_BASE64, RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest } from './image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from './mcp-media.js';
 import { isUnsignedThinking } from './thinking-carriers.js';
 
@@ -58,23 +55,7 @@ function pick(block: Block, fields: readonly string[], apiOrder: boolean): Block
 interface Layout {
   apiOrder: boolean;
   imageMediaTypeLast: boolean;
-  imageLimits?: ImageLimits;
-}
-
-/** Image blocks a built request sends, tool results' included, and document
- *  blocks where the platform counts them too. */
-function wireMediaCount(messages: readonly unknown[], countDocuments: boolean): number {
-  let count = 0;
-  const visit = (blocks: unknown) => {
-    if (!Array.isArray(blocks)) return;
-    for (const block of blocks) {
-      if (!isRecord(block)) continue;
-      if (block.type === 'image' || (countDocuments && block.type === 'document')) count++;
-      else if (block.type === 'tool_result') visit(block.content);
-    }
-  };
-  for (const message of messages) if (isRecord(message)) visit(message.content);
-  return count;
+  maxImageBase64: number;
 }
 
 function wireSource(source: Block, apiOrder: boolean, options: { label?: unknown; mediaTypeLast?: boolean } = {}): Block {
@@ -95,7 +76,7 @@ function wireImage(block: Block, fields: readonly string[], onPlaceholder: () =>
     return fields.includes('cache_control') && block.cache_control ? { ...note, cache_control: block.cache_control } : note;
   };
   if (source.type === 'url') {
-    const image = urlImageForRequest(source.url as string, layout.imageLimits ?? ANTHROPIC_IMAGE_LIMITS);
+    const image = urlImageForRequest(source.url as string, layout.maxImageBase64);
     if (image.placeholder) return placeholder(image.placeholder);
     built.source = image.data
       ? { type: 'base64', media_type: image.mediaType, data: image.data }
@@ -103,7 +84,7 @@ function wireImage(block: Block, fields: readonly string[], onPlaceholder: () =>
     return built;
   }
   if (source.type !== 'base64') return built;
-  const image = imageForRequest(source.data, source.media_type ?? source.mediaType, RASTER_IMAGE_TYPES, layout.imageLimits ?? ANTHROPIC_IMAGE_LIMITS);
+  const image = imageForRequest(source.data, source.media_type ?? source.mediaType, RASTER_IMAGE_TYPES, layout.maxImageBase64);
   if (image.placeholder) return placeholder(image.placeholder);
   built.source = wireSource(source, layout.apiOrder, { label: image.mediaType, mediaTypeLast: layout.imageMediaTypeLast });
   return built;
@@ -166,7 +147,7 @@ export function sentOnTheWire(block: unknown): boolean {
 
 export function anthropicToolResultContent(content: unknown, result: { is_error?: unknown } = {}): unknown {
   if (!Array.isArray(content)) return withoutEmptyError(content, result);
-  return toolResultContent(content, result, () => {}, { apiOrder: true, imageMediaTypeLast: false });
+  return toolResultContent(content, result, () => {}, { apiOrder: true, imageMediaTypeLast: false, maxImageBase64: ANTHROPIC_MAX_IMAGE_BASE64 });
 }
 
 export function blockBuiltFrom(block: unknown): unknown {
@@ -181,38 +162,14 @@ export function anthropicWireMessages(
     nestedInApiOrder?: boolean;
     imageMediaTypeLast?: boolean;
     maxImageBase64?: number;
-    /** The platform counts document blocks toward ANTHROPIC_MANY_IMAGES
-     *  (Amazon Bedrock, Google Cloud); the Claude API counts images only. */
-    countDocuments?: boolean;
   } = {},
 ): unknown[] {
-  const build = (imageLimits: ImageLimits) => {
-    const altered: unknown[] = [];
-    const top: Layout = { apiOrder: false, imageMediaTypeLast: options.imageMediaTypeLast === true, imageLimits };
-    const nested: Layout = { ...top, apiOrder: options.nestedInApiOrder === true };
-    return { altered, messages: buildWireMessages(messages, { finish: options.finish, onContentAltered: (block) => altered.push(block) }, top, nested) };
+  const top: Layout = {
+    apiOrder: false,
+    imageMediaTypeLast: options.imageMediaTypeLast === true,
+    maxImageBase64: options.maxImageBase64 ?? ANTHROPIC_MAX_IMAGE_BASE64,
   };
-  const limits: ImageLimits = { ...ANTHROPIC_IMAGE_LIMITS, ...(options.maxImageBase64 ? { maxBase64Length: options.maxImageBase64 } : {}) };
-  let built = build(limits);
-  // The many-images limit counts what the request sends, so not an image already replaced or dropped.
-  const countDocuments = options.countDocuments === true;
-  if (wireMediaCount(built.messages, countDocuments) > ANTHROPIC_MANY_IMAGES) {
-    built = build({
-      ...limits,
-      maxSide: ANTHROPIC_MANY_IMAGES_MAX_SIDE,
-      sideReason: `(a request with more than ${ANTHROPIC_MANY_IMAGES} ${countDocuments ? 'image and document blocks' : 'images'} takes ${ANTHROPIC_MANY_IMAGES_MAX_SIDE})`,
-    });
-  }
-  for (const block of built.altered) options.onContentAltered?.(block);
-  return built.messages;
-}
-
-function buildWireMessages(
-  messages: readonly unknown[],
-  options: { onContentAltered?: (block?: unknown) => void; finish?: (block: Block, report: () => void) => Block },
-  top: Layout,
-  nested: Layout,
-): unknown[] {
+  const nested: Layout = { ...top, apiOrder: options.nestedInApiOrder === true };
   return messages.map((message) => {
     if (!isRecord(message) || !Array.isArray(message.content)) return message;
     const converted = convertMcpMedia(message.content as unknown[]);

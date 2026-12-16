@@ -55,61 +55,12 @@ export function isAcceptedImage(data: unknown): boolean {
   return format !== undefined && (RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType>).has(format);
 }
 
-/** Per-image limits from platform.claude.com/docs/en/build-with-claude/vision,
- *  on the base64 data. The Claude API counts binary megabytes ("image exceeds
- *  10 MB maximum: 10725484 bytes > 10485760 bytes"); Bedrock's 5 MB is kept
- *  at the smaller, decimal reading. */
+/** The most base64 one image may hold, from
+ *  platform.claude.com/docs/en/build-with-claude/vision. The Claude API counts
+ *  binary megabytes ("image exceeds 10 MB maximum: 10725484 bytes > 10485760
+ *  bytes"); Bedrock's 5 MB is kept at the smaller, decimal reading. */
 export const ANTHROPIC_MAX_IMAGE_BASE64 = 10 * 1024 * 1024;
 export const BEDROCK_MAX_IMAGE_BASE64 = 5_000_000;
-export const ANTHROPIC_MAX_IMAGE_SIDE = 8000;
-export const ANTHROPIC_IMAGE_LIMITS: ImageLimits = { maxBase64Length: ANTHROPIC_MAX_IMAGE_BASE64, maxSide: ANTHROPIC_MAX_IMAGE_SIDE };
-export const ANTHROPIC_MANY_IMAGES = 20;
-export const ANTHROPIC_MANY_IMAGES_MAX_SIDE = 3000;
-
-/** What an image may be on a request path; each limit is off when absent. */
-export interface ImageLimits {
-  /** The largest base64 string, in characters. */
-  maxBase64Length?: number;
-  /** The largest width or height, in pixels. */
-  maxSide?: number;
-  /** Said after the side limit in the note, e.g. why it is lower than usual. */
-  sideReason?: string;
-}
-
-/** Width and height from a PNG, JPEG, GIF or WebP header, without decoding
- *  the image; undefined when the header doesn't hold them. */
-export function imageDimensions(data: string): { width: number; height: number } | undefined {
-  const format = formatOf(data);
-  // A JPEG's size sits in its frame header, after any EXIF or ICC segments: read 64 KiB first, then the whole.
-  const head = Buffer.from(data.trimStart().slice(0, format === 'image/jpeg' ? 87_384 : 40), 'base64');
-  if (format === 'image/png' && head.length >= 24) return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
-  if (format === 'image/gif' && head.length >= 10) return { width: head.readUInt16LE(6), height: head.readUInt16LE(8) };
-  if (format === 'image/webp' && head.length >= 30) {
-    const chunk = head.toString('latin1', 12, 16);
-    if (chunk === 'VP8 ') return { width: head.readUInt16LE(26) & 0x3fff, height: head.readUInt16LE(28) & 0x3fff };
-    if (chunk === 'VP8L') { const b = head.readUInt32LE(21); return { width: (b & 0x3fff) + 1, height: ((b >>> 14) & 0x3fff) + 1 }; }
-    if (chunk === 'VP8X') return { width: head.readUIntLE(24, 3) + 1, height: head.readUIntLE(27, 3) + 1 };
-    return undefined;
-  }
-  if (format === 'image/jpeg') return jpegDimensions(head) ?? jpegDimensions(Buffer.from(data, 'base64'));
-  return undefined;
-}
-
-function jpegDimensions(bytes: Buffer): { width: number; height: number } | undefined {
-  let i = 2;
-  while (i + 9 <= bytes.length) {
-    if (bytes[i] !== 0xff) return undefined;
-    const marker = bytes[i + 1]!;
-    if (marker === 0xff) { i++; continue; }
-    // SOF0-SOF15 carry the frame size; C4 (DHT), C8 (JPG) and CC (DAC) share the range but don't.
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      return { height: bytes.readUInt16BE(i + 5), width: bytes.readUInt16BE(i + 7) };
-    }
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { i += 2; continue; }
-    i += 2 + bytes.readUInt16BE(i + 2);
-  }
-  return undefined;
-}
 
 export type ImageForRequest<T extends ImageMediaType = RasterImageMediaType> =
   | { mediaType: T; placeholder?: undefined }
@@ -119,7 +70,7 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
   data: unknown,
   declared: unknown,
   accepted: ReadonlySet<T> = RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType> as ReadonlySet<T>,
-  limits: ImageLimits = {},
+  maxBase64 = Infinity,
 ): ImageForRequest<T> {
   if (typeof data !== 'string' || data === '') {
     console.warn('[membrane] image block stripped: no data');
@@ -132,25 +83,19 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
       },
     };
   }
-  const { maxBase64Length = Infinity, maxSide = Infinity } = limits;
-  const tooLarge = (is: string, over: string, why = '') => {
-    console.warn(`[membrane] image block stripped: ${is}, over ${over}${why}`);
+  if (data.length > maxBase64) {
+    const [is, over] = [data.length, maxBase64].map((n) => `${(n / 1e6).toFixed(1)} MB`);
+    console.warn(`[membrane] image block stripped: ${is} of base64, over ${over}`);
     return {
       placeholder: {
-        type: 'text' as const,
+        type: 'text',
         text:
-          `[system: an image that belongs here was NOT shown to you — it is ${is}, over the ${over} this request can carry${why}. ` +
+          `[system: an image that belongs here was NOT shown to you — it is ${is} of base64, over the ${over} this request can carry. ` +
           'You are not seeing this image. If it matters, ask for a smaller copy.]',
       },
     };
-  };
-  const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
-  if (data.length > maxBase64Length) return tooLarge(`${mb(data.length)} of base64`, mb(maxBase64Length));
-  const format = formatOf(data);
-  const size = maxSide < Infinity && format ? imageDimensions(data) : undefined;
-  if (size && Math.max(size.width, size.height) > maxSide) {
-    return tooLarge(`${size.width}x${size.height} px`, `${maxSide} px per side`, limits.sideReason && ` ${limits.sideReason}`);
   }
+  const format = formatOf(data);
   if (format && (accepted as ReadonlySet<ImageMediaType>).has(format)) return { mediaType: format as T };
   const label = typeof declared === 'string' && declared !== ''
     ? ` (it was labelled ${JSON.stringify(declared.slice(0, 64))})`
@@ -194,12 +139,12 @@ export function dataUrlImage(url: unknown): { data: string; declared: string | u
   return { data, declared: type || undefined, base64 };
 }
 
-/** A `data:` URL is checked as a base64 image is, against `limits`; any
+/** A `data:` URL is checked as a base64 image is, against `maxBase64`; any
  *  other URL goes as it is, since its bytes aren't here to check. */
-export function urlImageForRequest(url: string, limits: ImageLimits = {}): UrlImageForRequest {
+export function urlImageForRequest(url: string, maxBase64 = Infinity): UrlImageForRequest {
   const inline = dataUrlImage(url);
   if (!inline) return { url };
-  const image = imageForRequest(inline.data, inline.declared, RASTER_IMAGE_TYPES, limits);
+  const image = imageForRequest(inline.data, inline.declared, RASTER_IMAGE_TYPES, maxBase64);
   if (image.placeholder) return { placeholder: image.placeholder };
   const labelled = inline.base64 && inline.declared?.trim().toLowerCase() === image.mediaType
     && url.endsWith(`,${inline.data}`);
