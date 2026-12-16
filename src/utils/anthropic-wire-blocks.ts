@@ -6,7 +6,7 @@
  */
 
 import { hasNonEmptyText, stripEmptyTextBlocks } from './empty-text.js';
-import { imageForRequest, urlImageForRequest } from './image-media.js';
+import { ANTHROPIC_MAX_IMAGE_BASE64, RASTER_IMAGE_TYPES, imageForRequest, urlImageForRequest } from './image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from './mcp-media.js';
 import { isUnsignedThinking } from './thinking-carriers.js';
 
@@ -55,6 +55,7 @@ function pick(block: Block, fields: readonly string[], apiOrder: boolean): Block
 interface Layout {
   apiOrder: boolean;
   imageMediaTypeLast: boolean;
+  maxImageBase64: number;
 }
 
 function wireSource(source: Block, apiOrder: boolean, options: { label?: unknown; mediaTypeLast?: boolean } = {}): Block {
@@ -75,7 +76,7 @@ function wireImage(block: Block, fields: readonly string[], onPlaceholder: () =>
     return fields.includes('cache_control') && block.cache_control ? { ...note, cache_control: block.cache_control } : note;
   };
   if (source.type === 'url') {
-    const image = urlImageForRequest(source.url as string);
+    const image = urlImageForRequest(source.url as string, layout.maxImageBase64);
     if (image.placeholder) return placeholder(image.placeholder);
     built.source = image.data
       ? { type: 'base64', media_type: image.mediaType, data: image.data }
@@ -83,7 +84,7 @@ function wireImage(block: Block, fields: readonly string[], onPlaceholder: () =>
     return built;
   }
   if (source.type !== 'base64') return built;
-  const image = imageForRequest(source.data, source.media_type ?? source.mediaType);
+  const image = imageForRequest(source.data, source.media_type ?? source.mediaType, RASTER_IMAGE_TYPES, layout.maxImageBase64);
   if (image.placeholder) return placeholder(image.placeholder);
   built.source = wireSource(source, layout.apiOrder, { label: image.mediaType, mediaTypeLast: layout.imageMediaTypeLast });
   return built;
@@ -146,7 +147,7 @@ export function sentOnTheWire(block: unknown): boolean {
 
 export function anthropicToolResultContent(content: unknown, result: { is_error?: unknown } = {}): unknown {
   if (!Array.isArray(content)) return withoutEmptyError(content, result);
-  return toolResultContent(content, result, () => {}, { apiOrder: true, imageMediaTypeLast: false });
+  return toolResultContent(content, result, () => {}, { apiOrder: true, imageMediaTypeLast: false, maxImageBase64: ANTHROPIC_MAX_IMAGE_BASE64 });
 }
 
 export function blockBuiltFrom(block: unknown): unknown {
@@ -160,9 +161,14 @@ export function anthropicWireMessages(
     finish?: (block: Block, report: () => void) => Block;
     nestedInApiOrder?: boolean;
     imageMediaTypeLast?: boolean;
+    maxImageBase64?: number;
   } = {},
 ): unknown[] {
-  const top: Layout = { apiOrder: false, imageMediaTypeLast: options.imageMediaTypeLast === true };
+  const top: Layout = {
+    apiOrder: false,
+    imageMediaTypeLast: options.imageMediaTypeLast === true,
+    maxImageBase64: options.maxImageBase64 ?? ANTHROPIC_MAX_IMAGE_BASE64,
+  };
   const nested: Layout = { ...top, apiOrder: options.nestedInApiOrder === true };
   return messages.map((message) => {
     if (!isRecord(message) || !Array.isArray(message.content)) return message;
