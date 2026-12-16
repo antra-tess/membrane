@@ -18,7 +18,8 @@ const cut = <T extends string | Uint8Array>(whole: T, size: number): T[] =>
   Array.from({ length: Math.ceil(whole.length / size) }, (_, i) => whole.slice(i * size, (i + 1) * size) as T);
 
 it('Anthropic: a tool call\'s arguments are parsed once, wherever their fragments end', async () => {
-  const input = { rows: Array.from({ length: 200 }, (_, i) => AWKWARD + i) };
+  // Objects, since the SDK's partial parser drops a list's trailing strings before it parses.
+  const input = { rows: Array.from({ length: 200 }, (_, i) => ({ text: AWKWARD + i })) };
   const fragments = cut(JSON.stringify(input).replaceAll('漢', '\\u6f22'), 7);
   const sse = [
     { type: 'message_start', message: { id: 'msg_zz', type: 'message', role: 'assistant', model: 'claude-zz-1', content: [], usage: { input_tokens: 1, output_tokens: 0 } } },
