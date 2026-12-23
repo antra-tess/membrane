@@ -20,7 +20,7 @@ import {
 import { errorFromThrown } from '../types/errors.js';
 import { isRawItemCarrier } from '../utils/fidelity.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
-import { toolUseInputFromText, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
+import { toolUseInputFromText, textOnlyToolResultContent, splitToolResultContent, TOOL_RESULT_IMAGES_USER_NOTE, type ToolResultImageMode, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
 import { requiresCompletionTokens, noTemperatureSupport, noStopSupport } from './openai.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
 
@@ -115,6 +115,14 @@ export interface OpenAICompatibleAdapterConfig {
   
   /** Additional headers to include with requests */
   extraHeaders?: Record<string, string>;
+
+  /** How tool-result images are delivered (default: 'native'). 'native'
+   *  lifts each encoded image to an image_url part on a user message right
+   *  after the tool messages — a Chat Completions role:'tool' message carries
+   *  text only. 'text-only' keeps the constant placeholder in the tool message
+   *  and sends no image part: use it for a model that cannot accept image
+   *  input, since some servers reject a request carrying an image_url part. */
+  toolResultImages?: ToolResultImageMode;
 }
 
 const OPENAI_MAX_STOP_SEQUENCES = 4;
@@ -131,6 +139,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private apiKey: string;
   private defaultMaxTokens: number;
   private extraHeaders: Record<string, string>;
+  private toolResultImages: ToolResultImageMode;
 
   constructor(config: OpenAICompatibleAdapterConfig) {
     if (!config.baseURL) {
@@ -142,6 +151,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.apiKey = config.apiKey ?? '';
     this.defaultMaxTokens = config.defaultMaxTokens ?? 4096;
     this.extraHeaders = config.extraHeaders ?? {};
+    this.toolResultImages = config.toolResultImages ?? 'native';
   }
 
   supportsModel(_modelId: string): boolean {
@@ -385,6 +395,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         const contentParts: OpenAIContentPart[] = [];
         const toolCalls: OpenAIToolCall[] = [];
         const toolResults: OpenAIMessage[] = [];
+        const toolResultImages: OpenAIContentPart[] = [];
         let reasoningText = '';
 
         for (const block of msg.content) {
@@ -409,11 +420,25 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
               },
             });
           } else if (block.type === 'tool_result') {
-            toolResults.push({
-              role: 'tool' as const,
-              tool_call_id: block.tool_use_id || block.toolUseId,
-              content: textOnlyToolResultContent(block.content),
-            });
+            if (this.toolResultImages === 'text-only') {
+              toolResults.push({
+                role: 'tool' as const,
+                tool_call_id: block.tool_use_id || block.toolUseId,
+                content: textOnlyToolResultContent(block.content),
+              });
+            } else {
+              // A role:'tool' message carries text in the Chat Completions
+              // schema, so images from the result are lifted onto a user message
+              // right after the tool messages; JSON.stringify would have turned
+              // the inline base64 into text the model cannot see as an image.
+              const split = splitToolResultContent(block.content);
+              for (const image of split.images) toolResultImages.push(image);
+              toolResults.push({
+                role: 'tool' as const,
+                tool_call_id: block.tool_use_id || block.toolUseId,
+                content: split.text,
+              });
+            }
           }
         }
 
@@ -422,16 +447,25 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           const interloperText = hasImagesInterloper
             ? ''
             : contentParts.filter(p => p.type === 'text').map(p => p.text!).join('\n');
+          const extra: OpenAIMessage[] = [];
           if (hasImagesInterloper || interloperText) {
-            return [
-              ...toolResults,
-              {
-                role: 'user' as const,
-                content: hasImagesInterloper ? contentParts : interloperText,
-              },
-            ];
+            extra.push({
+              role: 'user' as const,
+              content: hasImagesInterloper ? contentParts : interloperText,
+            });
           }
-          return toolResults;
+          if (toolResultImages.length > 0) {
+            // User-role image parts are in every Chat Completions server's
+            // schema; a role:'tool' message has no part for an image.
+            extra.push({
+              role: 'user' as const,
+              content: [
+                { type: 'text', text: TOOL_RESULT_IMAGES_USER_NOTE },
+                ...toolResultImages,
+              ],
+            });
+          }
+          return extra.length > 0 ? [...toolResults, ...extra] : toolResults;
         }
 
         if (contentParts.length === 0 && toolCalls.length === 0) {
@@ -605,7 +639,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
  * Convert normalized content blocks to OpenAI message format
  */
 export function toOpenAIMessages(
-  messages: { role: string; content: ContentBlock[] }[]
+  messages: { role: string; content: ContentBlock[] }[],
+  toolResultImagesMode: ToolResultImageMode = 'native',
 ): OpenAIMessage[] {
   const result: OpenAIMessage[] = [];
   
@@ -613,6 +648,7 @@ export function toOpenAIMessages(
     const textParts: string[] = [];
     const toolCalls: OpenAIToolCall[] = [];
     const toolResults: { id: string; content: string }[] = [];
+    const toolResultImages: OpenAIContentPart[] = [];
     let reasoningText = '';
 
     for (const block of msg.content) {
@@ -633,10 +669,16 @@ export function toOpenAIMessages(
           },
         });
       } else if (block.type === 'tool_result') {
-        toolResults.push({
-          id: block.toolUseId,
-          content: textOnlyToolResultContent(block.content),
-        });
+        if (toolResultImagesMode === 'text-only') {
+          toolResults.push({ id: block.toolUseId, content: textOnlyToolResultContent(block.content) });
+        } else {
+          const split = splitToolResultContent(block.content);
+          for (const image of split.images) toolResultImages.push(image);
+          toolResults.push({
+            id: block.toolUseId,
+            content: split.text,
+          });
+        }
       }
     }
     
@@ -659,6 +701,17 @@ export function toOpenAIMessages(
         role: 'tool',
         tool_call_id: tr.id,
         content: tr.content,
+      });
+    }
+    if (toolResultImages.length > 0) {
+      // Same shape as the adapter's own converter: images ride a user message
+      // right after the tool messages (a role:'tool' message carries text).
+      result.push({
+        role: 'user',
+        content: [
+          { type: 'text', text: TOOL_RESULT_IMAGES_USER_NOTE },
+          ...toolResultImages,
+        ],
       });
     }
   }

@@ -328,6 +328,72 @@ export function textOnlyToolResultContent(content: unknown): string {
   return JSON.stringify(replaced ? blocks : content);
 }
 
+/** Text left in the tool message for an image carried as a user-role part
+ *  right after the tool messages (a Chat Completions role:'tool' message has
+ *  no image part; JSON.stringify would turn inline base64 into text). */
+export const TOOL_RESULT_IMAGE_FOLLOWS_PLACEHOLDER =
+  '[system: an image in this tool result is attached in the user message that follows the tool results.]';
+
+/** Opening text of the user message that carries tool-result images. */
+export const TOOL_RESULT_IMAGES_USER_NOTE =
+  '[images returned by the tool results above]';
+
+/** How a Chat Completions adapter delivers tool-result images. */
+export type ToolResultImageMode =
+  | 'native'     // encoded images become image_url parts on a user message after the tool messages
+  | 'text-only'; // the constant placeholder stays in the tool message; no image part
+
+export interface ToolResultContentSplit {
+  /** The text-only tool message content. */
+  text: string;
+  /** Image parts to attach to a user message right after the tool messages. */
+  images: { type: 'image_url'; image_url: { url: string } }[];
+}
+
+function toolResultImagePart(block: unknown):
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'text'; text: string }
+  | undefined {
+  if (!block || typeof block !== 'object') return undefined;
+  const b = block as {
+    type?: unknown; data?: unknown; mimeType?: unknown; media_type?: unknown;
+    source?: { type?: string; data?: unknown; media_type?: unknown; mediaType?: unknown; url?: unknown };
+  };
+  if (b.type === 'image' && b.source && typeof b.source === 'object') return openAIImagePart(b.source);
+  if ((b.type === 'image' || b.type === 'generated_image') && typeof b.data === 'string') {
+    // MCP-shaped inline image: the payload sits on the block with a mimeType.
+    return openAIImagePart({ type: 'base64', data: b.data, media_type: b.mimeType ?? b.media_type });
+  }
+  return undefined;
+}
+
+/**
+ * Split a tool_result's content into the text a Chat Completions role:'tool'
+ * message can carry and the image parts that must ride a user message after
+ * the tool messages. The adapters used to JSON.stringify the whole array, so
+ * an inline image arrived as base64 text the model could not see.
+ *
+ * Image-free content serializes exactly as textOnlyToolResultContent does; an
+ * image whose data cannot be encoded stays as a constant placeholder in the
+ * text and is not lifted, so the result is never dropped.
+ */
+export function splitToolResultContent(content: unknown): ToolResultContentSplit {
+  if (typeof content === 'string') return { text: content, images: [] };
+  if (!Array.isArray(content)) return { text: JSON.stringify(content), images: [] };
+  const images: ToolResultContentSplit['images'] = [];
+  const blocks = content.map((block) => {
+    if (!carriesInlineImageData(block)) return block;
+    const part = toolResultImagePart(block);
+    if (part?.type === 'image_url') {
+      images.push(part);
+      return { type: 'text', text: TOOL_RESULT_IMAGE_FOLLOWS_PLACEHOLDER };
+    }
+    if (part) return part;
+    return { type: 'text', text: TEXT_ONLY_TOOL_RESULT_IMAGE_PLACEHOLDER };
+  });
+  return { text: JSON.stringify(blocks), images };
+}
+
 /**
  * `fetch` rejects with the signal's own `reason` object, identity and extra
  * properties intact, on both the pre-headers and the body-read paths.
