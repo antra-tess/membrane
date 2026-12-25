@@ -35,6 +35,15 @@ export type MembraneErrorType =
   | 'network'
   | 'timeout'
   | 'abort'
+  /**
+   * The provider refused the request on policy grounds and failed it, rather
+   * than answering with a refusal (`stopReason: 'refusal'`). Not retryable,
+   * except where an adapter applies the provider's own retry advice on top:
+   * the Anthropic adapter's `x-should-retry: true` override makes any type
+   * retryable, this one included.
+   * When the provider sent a policy code (such as OpenAI's `cyber_policy`),
+   * `providerErrorCode` keeps it; `safetyError()` sets no code.
+   */
   | 'safety'
   | 'unsupported'
   | 'unknown';
@@ -321,6 +330,13 @@ export interface HttpErrorResponseLike {
 interface ProviderErrorFields {
   message?: string;
   code?: string;
+  /**
+   * The error object's own `code`, verbatim, when it is a string; when it is
+   * not (OpenRouter's numeric wrapper code), the `code` of the upstream body
+   * in `metadata.raw`. Unlike `code`, never falls back to `type` or `status`:
+   * a policy code counts only where a provider put it in `code`.
+   */
+  ownCode?: string;
   param?: string;
   retryAfterMs?: number;
   /** google.rpc.ErrorInfo `reason` from `details[]`, e.g. `API_KEY_INVALID`. */
@@ -402,6 +418,28 @@ const SERVER_STATUS_PATTERN = /\b(500|502|503|504|529)\b/;
  */
 const AUTH_REASONS = new Set(['api_key_invalid', 'api_key_expired', 'access_token_expired']);
 const AUTH_CODES = new Set(['invalid_api_key', 'authentication_error', 'unauthenticated', 'permission_error', 'permission_denied']);
+
+/**
+ * Structured error codes by which a provider refuses a request on policy
+ * grounds rather than for its shape: typed `safety`, not retryable (unless an
+ * adapter's own override applies, such as the Anthropic adapter's
+ * `x-should-retry: true`), with the code kept (OpenAI sends them in-band, in `response.failed` and `error`
+ * events, and as the body of a 400, or a 403 for
+ * `misalignment_policy_violation`; on any other HTTP status the status
+ * decides). Matched against the error object's
+ * own `code` only, exactly; never its `type` (OpenAI sends `invalid_request`
+ * there beside it) or its message. `invalid_prompt` and
+ * `content_policy_violation` are left out: they are not part of the
+ * policy-refusal code family handled here, and keep the existing
+ * classification.
+ */
+const POLICY_REFUSAL_CODES = new Set(['cyber_policy', 'bio_policy', 'misalignment_policy_violation']);
+
+/** On HTTP, OpenAI's client reads the policy codes on a 400, and `misalignment_policy_violation` on a 403 too. */
+function policyCodeApplies(code: string, httpStatus: number | undefined): boolean {
+  return httpStatus === undefined || httpStatus === 400
+    || (httpStatus === 403 && code === 'misalignment_policy_violation');
+}
 
 /**
  * Refusals of the account or its credential, not the request, as a 400 or
@@ -487,6 +525,17 @@ function parseRetryDelayValue(value: unknown): number | undefined {
   return seconds?.[1] ? Math.round(parseFloat(seconds[1]) * 1000) : undefined;
 }
 
+/**
+ * The body positions a retry delay is read from, HTTP and in-band alike, in
+ * this order: `details[].retryDelay` (error object's, else the root's), then
+ * `retry_after_ms` (error object's, else the root's), then `retry_after`
+ * (error object's, then the root's), then `retryAfter` (the same). A present
+ * field on the error object hides the root's, even an empty `details`. `retryAfterMs`, `retry_delay`, a bare `retryDelay`
+ * and anything inside OpenRouter's `metadata.raw` are not read here; an
+ * in-band frame's error object is also read for six names by
+ * `readFrameRetryAfterMs` (providers/utils.ts), which wins over this. A
+ * `Retry-After` header wins over both.
+ */
 function retryAfterFromBody(root: Record<string, unknown>, errorNode: Record<string, unknown>): number | undefined {
   const details = errorNode.details ?? root.details;
   if (Array.isArray(details)) {
@@ -556,6 +605,8 @@ export function extractProviderErrorFields(body: unknown): ProviderErrorFields {
     code: firstString(...[errorNode.code, errorNode.status, errorNode.type, root.__type, root.code]
       .filter(value => typeof value === 'string' && !/^\d+$/.test(value.trim())))
       ?? firstString(errorNode.code, errorNode.status, errorNode.type, root.__type, root.code),
+    // A router's wrapper has a numeric code; the upstream body's own code is the one that counts.
+    ownCode: typeof errorNode.code === 'string' ? errorNode.code : upstream?.ownCode,
     param: firstString(errorNode.param),
     retryAfterMs: retryAfterFromBody(root, errorNode),
     reason: errorInfoReason(errorNode.details ?? root.details),
@@ -666,6 +717,8 @@ export function errorFromProviderStatus(params: {
   code?: string | undefined;
   rawError?: unknown;
   rawRequest?: unknown;
+  /** The failure came in-band (a stream frame or a 2xx body), so `status` is not an HTTP response status. */
+  inBand?: boolean | undefined;
 }): MembraneError {
   const fields = extractProviderErrorFields(params.body);
   const code = fields.code ?? params.code;
@@ -682,8 +735,17 @@ export function errorFromProviderStatus(params: {
   const ownText = fields.message ?? (params.body === undefined ? params.message : undefined);
   const evidence = [ownText, fields.upstreamMessage].filter((text): text is string => !!text).join('\n');
 
-  const classification =
-    status !== undefined
+  // A policy code decides before the status does, but on HTTP only where
+  // OpenAI's own client reads it: a 400, or a 403 for
+  // misalignment_policy_violation. A 429, 5xx or other status carrying one
+  // keeps its status classification. In-band, the code always decides.
+  const policyCode = fields.ownCode !== undefined && POLICY_REFUSAL_CODES.has(fields.ownCode)
+    && policyCodeApplies(fields.ownCode, params.inBand ? undefined : params.status)
+    ? fields.ownCode : undefined;
+  const classification: { type: MembraneErrorType; retryable: boolean; httpStatus?: number | undefined } =
+    policyCode !== undefined
+      ? { type: 'safety', retryable: false, httpStatus: status }
+      : status !== undefined
       ? { ...classifyByStatus(status, code, evidence, fields.reason, fields.terminalQuota), httpStatus: status }
       : classifyMessage(fields.upstreamMessage ? `${message}\n${fields.upstreamMessage}` : message, evidence);
   const retryAfterMs = params.retryAfterMs ?? fields.retryAfterMs
@@ -696,7 +758,7 @@ export function errorFromProviderStatus(params: {
     retryable: classification.retryable,
     retryAfterMs,
     httpStatus: classification.httpStatus,
-    providerErrorCode: code,
+    providerErrorCode: policyCode ?? code,
     rawError: params.rawError ?? params.body,
     rawRequest: params.rawRequest,
   });

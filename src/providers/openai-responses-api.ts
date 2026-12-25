@@ -328,11 +328,56 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
           throwOnStreamErrorFrame(failed, 'OpenAI Responses API', responsesRequest);
           throw new Error('OpenAI Responses API stream error (response_failed): Response failed');
         } else if (event.type === 'error') {
-          // The event's own `type` is the SSE event name ('error'), not a provider classification.
+          // The event's own `type` is the SSE event name ('error'), not a provider
+          // classification, so it is never passed on. The event has a nested error only when
+          // `error` is an object or a non-blank string (the split errors.ts makes); any other
+          // `error` (absent, null, '', '  ', true, 1) leaves it flat. A nested `error` goes on
+          // with the root `message` and the root retry fields read beside it (errors.ts
+          // retryAfterFromBody, shared with HTTP), so the root `code` and `type` never become the
+          // code. The nested error's own text (a string `error`, or the object's `message`,
+          // `Message` or `detail`, the extractor's order) describes and types the error; only when
+          // it has none does the root `message` do so. That rebuilt copy is what is classified;
+          // rawError keeps the nested error as sent. A flat event is rebuilt as an `error` object
+          // from its code, message, six retry fields (read by utils.ts readFrameRetryAfterMs, an
+          // in-band reader only) and `details`. Absent fields are left out; the one value the
+          // event did not send is the default message a flat event gets when it has none.
+          const present = (fields: Record<string, unknown>) =>
+            Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+          const usableText = (value: unknown) => typeof value === 'string' && value.trim() !== '';
+          const nestedObject = event.error !== null && typeof event.error === 'object';
+          const nestedError = nestedObject || usableText(event.error);
+          const nestedHasText = usableText(event.error) || (nestedObject && !Array.isArray(event.error) &&
+            ['message', 'Message', 'detail'].some(key => usableText((event.error as Record<string, unknown>)[key])));
+          const rootFields = present({
+            retry_after_ms: event.retry_after_ms,
+            retry_after: event.retry_after,
+            retryAfter: event.retryAfter,
+            details: event.details,
+          });
+          const sentFrame = { error: event.error, ...present({ message: event.message }), ...rootFields };
+          const rootDescribes = nestedObject && !Array.isArray(event.error) && !nestedHasText && usableText(event.message);
           throwOnStreamErrorFrame(
-            { error: event.error ?? { code: event.code, message: event.message ?? 'Streaming request failed' } },
+            !nestedError
+              ? {
+                  error: present({
+                    code: event.code,
+                    message: event.message ?? 'Streaming request failed',
+                    retry_after: event.retry_after,
+                    retryAfter: event.retryAfter,
+                    retry_after_ms: event.retry_after_ms,
+                    retryAfterMs: event.retryAfterMs,
+                    retryDelay: event.retryDelay,
+                    retry_delay: event.retry_delay,
+                    details: event.details,
+                  }),
+                }
+              : nestedHasText ? { error: event.error, ...rootFields }
+              : rootDescribes ? { ...sentFrame, error: { ...event.error, message: event.message } }
+              : sentFrame,
             'OpenAI Responses API',
-            responsesRequest
+            responsesRequest,
+            undefined,
+            nestedError ? sentFrame : undefined
           );
         }
       };
