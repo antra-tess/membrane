@@ -140,21 +140,28 @@ function geminiUnreportedUsage(usageMetadata: GeminiResponse['usageMetadata']): 
  * response that used grounding and another tool reports one count, which
  * can't be split.
  */
+/**
+ * A usageMetadata count is a finite number or it isn't a count. A server that
+ * writes a count as a string (a proxy, a Gemini-compatible endpoint) would
+ * otherwise have it concatenated into the sums below and flow on as a string.
+ */
+function count(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 function geminiUsageToProviderUsage(
   usageMetadata: GeminiResponse['usageMetadata']
 ): ProviderResponse['usage'] {
-  const promptTokens = usageMetadata?.promptTokenCount ?? 0;
-  const toolUsePromptTokens = usageMetadata?.toolUsePromptTokenCount ?? 0;
-  const candidatesTokens = usageMetadata?.candidatesTokenCount ?? 0;
-  const thoughtsTokens = usageMetadata?.thoughtsTokenCount;
-  const totalTokens = usageMetadata?.totalTokenCount;
+  const promptTokens = count(usageMetadata?.promptTokenCount) ?? 0;
+  const toolUsePromptTokens = count(usageMetadata?.toolUsePromptTokenCount) ?? 0;
+  const candidatesTokens = count(usageMetadata?.candidatesTokenCount) ?? 0;
+  const thoughtsTokens = count(usageMetadata?.thoughtsTokenCount);
+  const totalTokens = count(usageMetadata?.totalTokenCount);
 
-  const cachedTokens = usageMetadata
-    ? (typeof usageMetadata.cachedContentTokenCount === 'number' ? usageMetadata.cachedContentTokenCount : 0)
-    : undefined;
+  const cachedTokens = usageMetadata ? (count(usageMetadata.cachedContentTokenCount) ?? 0) : undefined;
   const promptExcludesCache = cachedTokens !== undefined && cachedTokens > promptTokens;
 
-  if (usageMetadata && totalTokens != null) {
+  if (usageMetadata && totalTokens !== undefined) {
     const accountedTokens = promptTokens + toolUsePromptTokens + candidatesTokens + (thoughtsTokens ?? 0);
     const largestSum = promptExcludesCache ? accountedTokens + cachedTokens : accountedTokens;
     const reconciles = accountedTokens === totalTokens || largestSum === totalTokens;
@@ -187,7 +194,7 @@ function geminiUsageToProviderUsage(
   return {
     inputTokens: promptTokens + toolUsePromptTokens,
     outputTokens: candidatesTokens + (thoughtsTokens ?? 0),
-    ...(thoughtsTokens != null ? { thinkingTokens: thoughtsTokens } : {}),
+    ...(thoughtsTokens !== undefined ? { thinkingTokens: thoughtsTokens } : {}),
     ...(cachedTokens !== undefined ? { cacheReadTokens: cachedTokens } : {}),
     ...(promptExcludesCache ? { cacheConvention: 'cache-excluded' as const } : {}),
   };
