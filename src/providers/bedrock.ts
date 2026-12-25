@@ -35,6 +35,7 @@ import {
   thinkingEnabled,
 } from './anthropic.js';
 import { anthropicWireMessages, blockBuiltFrom } from '../utils/anthropic-wire-blocks.js';
+import { BEDROCK_MAX_IMAGE_BASE64 } from '../utils/image-media.js';
 
 export interface BedrockAdapterConfig {
   /** AWS access key ID */
@@ -410,7 +411,7 @@ export class BedrockAdapter implements ProviderAdapter {
   }
 
   private buildRequest(request: ProviderRequest, bedrockModelId?: string, onContentAltered?: (block?: unknown) => void): BedrockMessageRequest {
-    const sanitizedMessages = anthropicWireMessages(request.messages, { onContentAltered, finish: stripCacheTtl, imageMediaTypeLast: true });
+    const sanitizedMessages = anthropicWireMessages(request.messages, { onContentAltered, finish: stripCacheTtl, imageMediaTypeLast: true, maxImageBase64: BEDROCK_MAX_IMAGE_BASE64 });
 
     const params: BedrockMessageRequest = {
       anthropic_version: this.anthropicVersion,

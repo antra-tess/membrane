@@ -1,0 +1,1 @@
+- A base64 or `data:` URL image over the Claude API's size limit (10 MiB of base64, 5 MB on Bedrock) goes as a note instead of making the API refuse the request. `https` and file images aren't checked, and neither is any image's size in pixels.
