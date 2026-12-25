@@ -47,6 +47,15 @@ export interface CallUsage extends BasicUsage {
    */
   thinkingTokens?: number;
 
+  /**
+   * What the provider says it charged for this call, in US dollars, where the
+   * API reports a figure of its own: OpenRouter's `usage.cost` (credits, which
+   * it denominates in USD), on a whole response and on the stream's terminal
+   * usage chunk. Absent where the API reports none. `estimatedCost` stays the
+   * table's figure beside it; the two side by side are a check on the table.
+   */
+  reportedCost?: number;
+
   /** Estimated cost breakdown */
   estimatedCost?: CostBreakdown;
 }

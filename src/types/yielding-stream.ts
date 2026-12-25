@@ -68,6 +68,8 @@ export interface RoundUsage {
   cacheReadTokens?: number;
   /** Thinking tokens, already inside outputTokens (see DetailedUsage.thinkingTokens). */
   thinkingTokens?: number;
+  /** What the provider said it charged for this round, in USD, where it reports one (see DetailedUsage.reportedCost). */
+  reportedCost?: number;
 }
 
 /**

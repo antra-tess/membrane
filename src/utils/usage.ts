@@ -135,6 +135,9 @@ export class TurnUsageAccumulator {
     if (usage.thinkingTokens != null) {
       this.tokens.thinkingTokens = (this.tokens.thinkingTokens ?? 0) + usage.thinkingTokens;
     }
+    if (usage.reportedCost != null) {
+      this.tokens.reportedCost = (this.tokens.reportedCost ?? 0) + usage.reportedCost;
+    }
 
     const roundModel = servedModel || this.requestedModel;
     const roundPricing = this.resolveRoundPricing(servedModel);
@@ -151,6 +154,7 @@ export class TurnUsageAccumulator {
         ...(usage.cacheCreation1hTokens != null ? { cacheCreation1hTokens: usage.cacheCreation1hTokens } : {}),
         ...(usage.cacheReadTokens != null ? { cacheReadTokens: usage.cacheReadTokens } : {}),
         ...(usage.thinkingTokens != null ? { thinkingTokens: usage.thinkingTokens } : {}),
+        ...(usage.reportedCost != null ? { reportedCost: usage.reportedCost } : {}),
         ...(roundCost ? { estimatedCost: roundCost } : {}),
       },
     });
