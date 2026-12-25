@@ -4,7 +4,7 @@ export const DEFAULT_PRICING_LAST_VERIFIED = '2026-08-25';
 
 export const GOOGLE_PRICING_LAST_VERIFIED = '2026-10-14';
 
-export const ANTHROPIC_PRICING_LAST_VERIFIED = '2026-11-18';
+export const ANTHROPIC_PRICING_LAST_VERIFIED = '2026-12-25';
 
 /**
  * Google states when a rate changes as a date ("through November 30, 2026",
@@ -83,12 +83,20 @@ export const PRICING_TABLE: readonly PricingRow[] = [
     pricing: { inputPerMillion: 5, outputPerMillion: 25, cacheWritePerMillion: 6.25, cacheWrite1hPerMillion: 10, cacheReadPerMillion: 0.50, currency: 'USD', asOf: ANTHROPIC_PRICING_LAST_VERIFIED },
   },
   {
+    prefix: 'claude-opus-5-6',
+    pricing: { inputPerMillion: 4, outputPerMillion: 20, cacheWritePerMillion: 5, cacheWrite1hPerMillion: 8, cacheReadPerMillion: 0.20, currency: 'USD', asOf: ANTHROPIC_PRICING_LAST_VERIFIED },
+  },
+  {
     prefix: 'claude-opus-5-5',
     pricing: { inputPerMillion: 4, outputPerMillion: 20, cacheWritePerMillion: 5, cacheWrite1hPerMillion: 8, cacheReadPerMillion: 0.20, currency: 'USD', asOf: ANTHROPIC_PRICING_LAST_VERIFIED },
   },
   {
     prefix: 'claude-sonnet-5',
     pricing: { inputPerMillion: 2, outputPerMillion: 10, cacheWritePerMillion: 2.50, cacheWrite1hPerMillion: 4, cacheReadPerMillion: 0.20, currency: 'USD', asOf: ANTHROPIC_PRICING_LAST_VERIFIED },
+  },
+  {
+    prefix: 'claude-sonnet-5-6',
+    pricing: { inputPerMillion: 2, outputPerMillion: 10, cacheWritePerMillion: 2.50, cacheWrite1hPerMillion: 4, cacheReadPerMillion: 0.10, currency: 'USD', asOf: ANTHROPIC_PRICING_LAST_VERIFIED },
   },
   {
     prefix: 'claude-sonnet-5-5',
