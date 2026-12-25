@@ -599,6 +599,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       let model = '';
       let inputTokens = 0;
       let outputTokens = 0;
+      let usageIterations: Array<{ type?: string; model?: string; input_tokens?: number }> | undefined;
       let inputReported = false;
       let outputReported = false;
       let cacheCreationTokens: number | undefined;
@@ -705,6 +706,23 @@ export class AnthropicAdapter implements ProviderAdapter {
         noteUnhandled(event);
       };
 
+      const readPromptUsage = (usage: Record<string, unknown>): void => {
+        inputTokens = typeof usage.input_tokens === 'number' ? usage.input_tokens : 0;
+        inputReported = typeof usage.input_tokens === 'number';
+        cacheCreationTokens = typeof usage.cache_creation_input_tokens === 'number'
+          ? usage.cache_creation_input_tokens : undefined;
+        cacheReadTokens = typeof usage.cache_read_input_tokens === 'number'
+          ? usage.cache_read_input_tokens : undefined;
+        const cacheCreation = usage.cache_creation as Record<string, unknown> | null | undefined;
+        hasCacheCreationBreakdown = !!cacheCreation;
+        if (cacheCreation) {
+          cacheCreation5mTokens = typeof cacheCreation.ephemeral_5m_input_tokens === 'number'
+            ? cacheCreation.ephemeral_5m_input_tokens : 0;
+          cacheCreation1hTokens = typeof cacheCreation.ephemeral_1h_input_tokens === 'number'
+            ? cacheCreation.ephemeral_1h_input_tokens : undefined;
+        }
+      };
+
       for await (const event of stream) {
         sawEvent = true;
         resetIdleTimer();
@@ -723,20 +741,7 @@ export class AnthropicAdapter implements ProviderAdapter {
           }
           inputTransformations = (event.message as { input_transformations?: unknown }).input_transformations;
           const usage = event.message.usage as unknown as Record<string, unknown>;
-          inputTokens = typeof usage.input_tokens === 'number' ? usage.input_tokens : 0;
-          inputReported = typeof usage.input_tokens === 'number';
-          cacheCreationTokens = typeof usage.cache_creation_input_tokens === 'number'
-            ? usage.cache_creation_input_tokens : undefined;
-          cacheReadTokens = typeof usage.cache_read_input_tokens === 'number'
-            ? usage.cache_read_input_tokens : undefined;
-          const cacheCreation = usage.cache_creation as Record<string, unknown> | undefined;
-          if (cacheCreation) {
-            hasCacheCreationBreakdown = true;
-            cacheCreation5mTokens = typeof cacheCreation.ephemeral_5m_input_tokens === 'number'
-              ? cacheCreation.ephemeral_5m_input_tokens : 0;
-            cacheCreation1hTokens = typeof cacheCreation.ephemeral_1h_input_tokens === 'number'
-              ? cacheCreation.ephemeral_1h_input_tokens : undefined;
-          }
+          readPromptUsage(usage);
           inferenceGeo = typeof usage.inference_geo === 'string' ? usage.inference_geo : undefined;
           serviceTier = typeof usage.service_tier === 'string' ? usage.service_tier : undefined;
 
@@ -816,6 +821,15 @@ export class AnthropicAdapter implements ProviderAdapter {
           stopSequence = delta.stop_sequence ?? undefined;
           // stop_details carries refusal metadata (e.g., category: 'reasoning_extraction')
           stopDetails = delta.stop_details ?? undefined;
+          const iterations = (event.usage as unknown as { iterations?: unknown }).iterations;
+          if (Array.isArray(iterations)) usageIterations = iterations;
+          // After a mid-stream server-side fallback, message_start's model and counts are those of the attempt that
+          // declined. The last fallback_message entry stands in for it, under the delta's own counts.
+          const served = usageIterations?.filter((attempt) => attempt?.type === 'fallback_message').at(-1);
+          if (served?.model && served.model !== model) {
+            model = served.model;
+            readPromptUsage({ ...served, input_tokens: event.usage.input_tokens ?? served.input_tokens });
+          }
           const deltaUsage = event.usage as unknown as {
             output_tokens: number;
             cache_creation_input_tokens?: number | null;
@@ -923,6 +937,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             } : {}),
             ...(inferenceGeo ? { inference_geo: inferenceGeo } : {}),
             ...(serviceTier ? { service_tier: serviceTier } : {}),
+            ...(usageIterations ? { iterations: usageIterations } : {}),
           },
           ...(Array.isArray(inputTransformations) ? { input_transformations: inputTransformations } : {}),
           ...(messageId ? { id: messageId } : {}),
