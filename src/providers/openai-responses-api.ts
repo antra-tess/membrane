@@ -2,6 +2,8 @@ import { unreportedUsage } from '../utils/usage.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { nativeInputForRequest, normalizeResponsesInput } from './responses-input.js';
 import { blockHandedIn, convertMcpMedia } from '../utils/mcp-media.js';
+import { capLiveAudio, withoutResponsesAudio } from '../utils/audio-media.js';
+import { responsesModelTakesAudio } from '../registry/model-capabilities.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
 import { fetchWithCredentials, type CredentialResolver } from './credentials.js';
 import { assertMessagePrefillSupported } from './request-capabilities.js';
@@ -478,6 +480,12 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     responsesRequest.input = this.subscription
       ? this.subscriptionInput(request.messages, onContentAltered)
       : nativeInputForRequest(request.messages, onContentAltered);
+    // A model that doesn't take audio refuses the whole request over one clip,
+    // so each clip goes as a note; for one that does, only the newest clips that
+    // fit stay attached, whichever path built the input.
+    responsesRequest.input = responsesModelTakesAudio(request.model)
+      ? capLiveAudio(responsesRequest.input, onContentAltered)
+      : withoutResponsesAudio(responsesRequest.input, request.model, onContentAltered);
     responsesRequest.store = false;
     responsesRequest.include = this.mergeEncryptedReasoningInclude(responsesRequest.include);
     if (this.subscription) {
