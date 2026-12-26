@@ -328,6 +328,149 @@ export function textOnlyToolResultContent(content: unknown): string {
   return JSON.stringify(replaced ? blocks : content);
 }
 
+/** Placeholder on the native path for an image block that cannot become an
+ *  image_url part (e.g. a source with no usable type). Unlike the text-only
+ *  placeholder it does not claim tool results reach the model as text only. */
+export const TOOL_RESULT_IMAGE_UNSUPPORTED_PLACEHOLDER =
+  '[system: an image in this tool result was NOT shown to you — it could not be ' +
+  'encoded for this request. You are not seeing this image.]';
+
+/** How a Chat Completions adapter delivers tool-result images. */
+export type ToolResultImageMode =
+  | 'native'     // encoded images become image_url parts on a user message after the tool messages
+  | 'text-only'; // the constant placeholder stays in the tool message; no image part
+
+/** Text left in a tool message where an image was lifted to the user message. */
+export function toolResultImageAttachedText(index: number, total: number): string {
+  return `[system: an image in this tool result is attached as image ${index} of ${total} ` +
+    'in the user message that follows the tool results.]';
+}
+
+/** Text part placed before a lifted image, naming its position and tool call. */
+export function toolResultImageLabel(index: number, total: number, toolCallId?: string): string {
+  const from = toolCallId ? `, from tool call ${toolCallId}` : '';
+  return `[image ${index} of ${total}${from}]`;
+}
+
+export type ToolResultImagePart = { type: 'image_url'; image_url: { url: string } };
+
+export interface ToolResultImage {
+  /** 1-based position among the run's lifted images. */
+  index: number;
+  /** The tool call whose result carried the image ('' when the block names none). */
+  toolCallId: string;
+  /** Text part placed before this image in the user message. */
+  label: string;
+  /** The image_url part. */
+  part: ToolResultImagePart;
+}
+
+export interface ToolResultRunSplit {
+  /** Text-only content for each tool message (role: 'tool'), in result order. */
+  texts: string[];
+  /** Lifted images in result and block order; each is labelled with its index and tool call. */
+  images: ToolResultImage[];
+}
+
+/**
+ * Turn one tool-result image block into an image_url part, or the placeholder
+ * text that takes its place when it cannot be encoded. `undefined` when the
+ * block carries nothing this adapter can read as an image.
+ */
+function toolResultImagePart(block: unknown):
+  | ToolResultImagePart
+  | { type: 'text'; text: string }
+  | undefined {
+  const b = block as {
+    type?: unknown; data?: unknown; mimeType?: unknown; media_type?: unknown;
+    source?: { type?: string; data?: unknown; media_type?: unknown; mediaType?: unknown; url?: unknown };
+  };
+  if (b.type === 'image' && b.source && typeof b.source === 'object') {
+    // A URL source needs its URL; openAIImagePart would otherwise hand back an
+    // image_url part holding undefined.
+    if (b.source.type === 'url' && typeof b.source.url !== 'string') return undefined;
+    return openAIImagePart(b.source);
+  }
+  if (typeof b.data === 'string') {
+    // MCP-shaped inline image: the payload sits on the block with a mimeType.
+    return openAIImagePart({ type: 'base64', data: b.data, media_type: b.mimeType ?? b.media_type });
+  }
+  return undefined;
+}
+
+/**
+ * Split the tool results of one run into the text each Chat Completions
+ * role:'tool' message can carry and the image parts that must ride a user
+ * message after the tool messages. The adapters used to JSON.stringify the
+ * whole content, so an inline image arrived as base64 text the model could
+ * not see.
+ *
+ * Image-free content serializes exactly as textOnlyToolResultContent does.
+ * An image block that cannot be encoded is replaced by its specific
+ * placeholder text (from imageForRequest / urlImageForRequest) or, when the
+ * block carries nothing readable as an image, by
+ * TOOL_RESULT_IMAGE_UNSUPPORTED_PLACEHOLDER — never dropped, and its base64
+ * never left in the tool text.
+ *
+ * Every lifted image is indexed 1..N across the whole run (position and tool
+ * call id only, so the text stays byte-stable for a prompt cache): the tool
+ * text names its index, and the user message puts a label with the same index
+ * and the tool call before each image.
+ */
+export function splitToolResultContents(
+  results: ReadonlyArray<{ toolCallId?: string; content: unknown }>,
+): ToolResultRunSplit {
+  type Entry =
+    | { kind: 'block'; block: unknown }
+    | { kind: 'text'; text: string }
+    | { kind: 'image'; part: ToolResultImagePart; toolCallId: string };
+  type Plan = { kind: 'plain'; text: string } | { kind: 'blocks'; entries: Entry[] };
+
+  const plans: Plan[] = results.map(({ toolCallId = '', content }) => {
+    if (!Array.isArray(content)) {
+      return { kind: 'plain', text: typeof content === 'string' ? content : JSON.stringify(content) };
+    }
+    return {
+      kind: 'blocks',
+      entries: content.map((block): Entry => {
+        const type = (block as { type?: unknown } | null)?.type;
+        if (type !== 'image' && type !== 'generated_image') return { kind: 'block', block };
+        const part = toolResultImagePart(block);
+        if (!part) return { kind: 'text', text: TOOL_RESULT_IMAGE_UNSUPPORTED_PLACEHOLDER };
+        if (part.type === 'text') return { kind: 'text', text: part.text };
+        return { kind: 'image', part, toolCallId };
+      }),
+    };
+  });
+
+  let total = 0;
+  for (const plan of plans) {
+    if (plan.kind !== 'blocks') continue;
+    for (const entry of plan.entries) if (entry.kind === 'image') total++;
+  }
+
+  let index = 0;
+  const images: ToolResultImage[] = [];
+  const texts = plans.map((plan) => {
+    if (plan.kind === 'plain') return plan.text;
+    const blocks = plan.entries.map((entry) => {
+      if (entry.kind === 'block') return entry.block;
+      if (entry.kind === 'text') return { type: 'text', text: entry.text };
+      index++;
+      images.push({
+        index,
+        toolCallId: entry.toolCallId,
+        label: toolResultImageLabel(index, total, entry.toolCallId),
+        part: entry.part,
+      });
+      return { type: 'text', text: toolResultImageAttachedText(index, total) };
+    });
+    return JSON.stringify(blocks);
+  });
+
+  return { texts, images };
+}
+
 /**
  * `fetch` rejects with the signal's own `reason` object, identity and extra
  * properties intact, on both the pre-headers and the body-read paths.
