@@ -1,9 +1,10 @@
-/** Chat Completions `role: 'tool'` messages (OpenAI, OpenRouter) and Gemini `functionResponse.response` carry text only. OpenAI-compatible servers lift tool-result images onto a user message after the tool messages — see openai-compatible-tool-result-images.test.ts. */
+/** Chat Completions `role: 'tool'` messages (OpenAI, OpenRouter, OpenAI-compatible servers) and Gemini `functionResponse.response` carry text only. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Membrane } from '../../src/membrane.js';
 import { NativeFormatter } from '../../src/formatters/native.js';
 import { OpenAIAdapter } from '../../src/providers/openai.js';
 import { OpenRouterAdapter, toOpenRouterMessages } from '../../src/providers/openrouter.js';
+import { OpenAICompatibleAdapter, toOpenAIMessages } from '../../src/providers/openai-compatible.js';
 import { GeminiAdapter } from '../../src/providers/gemini.js';
 import {
   TEXT_ONLY_TOOL_RESULT_IMAGE_PLACEHOLDER,
@@ -88,6 +89,7 @@ const geminiResponse = () => new Response(JSON.stringify({
 const adapters: Array<[string, () => ProviderAdapter, string, () => Response]> = [
   ['OpenAI', () => new OpenAIAdapter({ apiKey: 'test-key' }), 'gpt-4o', chatCompletion],
   ['OpenRouter', () => new OpenRouterAdapter({ apiKey: 'test-key' }), 'openai/gpt-4o', chatCompletion],
+  ['OpenAI-compatible', () => new OpenAICompatibleAdapter({ apiKey: 'test-key', baseURL: 'http://localhost:9999/v1' }), 'local-model', chatCompletion],
   ['Gemini', () => new GeminiAdapter({ apiKey: 'test-key' }), 'gemini-2.5-flash', geminiResponse],
 ];
 
@@ -122,6 +124,7 @@ describe.each(adapters)('%s adapter: Membrane.complete with tool-result image hi
 describe('exported ChatCompletions converters', () => {
   it.each([
     ['toOpenRouterMessages', toOpenRouterMessages],
+    ['toOpenAIMessages', toOpenAIMessages],
   ] as const)('%s replaces tool-result images with the placeholder', (_name, convert) => {
     const out = convert([{ role: 'user', content: [
       { type: 'tool_result', toolUseId: 'shot_1', content: [{ type: 'text', text: 'Screenshot' }, imageBlock()] },
