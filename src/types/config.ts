@@ -182,8 +182,8 @@ export interface MembraneHooks {
    * before anything is sent. A promise it returns isn't awaited, so its
    * rejection is the caller's to handle. Only NativeFormatter's builds
    * normalize, AnthropicXmlFormatter's native mode included. The Responses
-   * build reports the two `*_tool_result_dropped` events, for the tool
-   * outputs it leaves out; the XML and completions builds report none.
+   * build reports `orphan_tool_result_dropped` alone, for each tool output
+   * it leaves out; the XML and completions builds report none.
    */
   onNormalize?: (event: NormalizeEvent) => void;
 }

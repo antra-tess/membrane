@@ -13,86 +13,56 @@ function isNormalizedPart(block: unknown): boolean {
 }
 
 /**
- * Whether an input item is a tool's output (`function_call_output`,
- * `custom_tool_call_output` and every other `…_output` type).
+ * The positions in `items` of the tool outputs that aren't sent: each
+ * `function_call_output` or `custom_tool_call_output` whose `call_id` no call
+ * item in the input carries, before or after it. The Codex backend refuses a
+ * request holding such a `function_call_output`.
+ *
+ * Only what is certain counts, since losing a real result is worse than
+ * sending one the API refuses. So these are all sent: an output of another
+ * type, one without a `call_id` (the API's types allow null), one whose id a
+ * call of any type carries, a second output for a call, and every output
+ * where the input holds an `item_reference`, which may stand for the call.
  */
-export function isResponsesToolOutput(item: unknown): boolean {
-  return isObject(item) && typeof item.type === 'string' && item.type.endsWith('_output');
+export function callLessToolOutputs(items: readonly unknown[]): Set<number> {
+  const called = new Set<unknown>();
+  const outputs: Array<[number, string]> = [];
+  for (const [index, item] of items.entries()) {
+    if (!isObject(item)) continue;
+    if (isItemReference(item)) return new Set();
+    if (item.type === 'function_call_output' || item.type === 'custom_tool_call_output') {
+      if (typeof item.call_id === 'string' && item.call_id !== '') outputs.push([index, item.call_id]);
+    } else if (asString(item.type).endsWith('_call')) {
+      called.add(item.call_id);
+    }
+  }
+  return new Set(outputs.filter(([, id]) => !called.has(id)).map(([index]) => index));
+}
+
+/** `type` is optional on an `item_reference`, which otherwise holds only an `id`. */
+function isItemReference(item: JsonObject): boolean {
+  return item.type === 'item_reference'
+    || ((item.type === undefined || item.type === null) && item.role === undefined && typeof item.id === 'string');
 }
 
 /**
- * The tool outputs in `items` that are never sent, by position: one that
- * names no call that any call item carries, of any call type anywhere in the
- * input, or that names no call at all (`'orphan'`), and one past as many
- * outputs for a call id as there are calls before it that carry it
- * (`'stray'`), counting one when none does, since an output may stand ahead
- * of its call. The first outputs for a call, in input order, are the ones
- * sent. An output names its call by `call_id`, and a
- * `local_shell_call_output`, which has none, by its `id`, as either id of a
- * `local_shell_call`. Those two ids count as one call, so an output under
- * each answers it once. An id that is empty, or not a string, names no call.
+ * Whether a request's provider params continue an earlier response or a stored
+ * conversation, where the call of an output in this input may lie.
  */
-export function unansweredToolOutputs(items: readonly unknown[]): Map<number, 'orphan' | 'stray'> {
-  const alias = shellCallAliases(items);
-  const key = (id: string) => alias.get(id) ?? id;
-  const keysOf = (item: unknown) => [...new Set(callIdsOf(item).map(key))];
-  const called = new Set<string>();
-  for (const item of items) if (!isResponsesToolOutput(item)) for (const id of keysOf(item)) called.add(id);
-  const before = new Map<string, number>();
-  const answered = new Map<string, number>();
-  const unanswered = new Map<number, 'orphan' | 'stray'>();
-  items.forEach((item, index) => {
-    if (!isResponsesToolOutput(item)) {
-      for (const id of keysOf(item)) before.set(id, (before.get(id) ?? 0) + 1);
-      return;
-    }
-    const named = toolOutputCallId(item);
-    const id = named === undefined ? undefined : key(named);
-    if (id === undefined || !called.has(id)) {
-      unanswered.set(index, 'orphan');
-      return;
-    }
-    const sent = answered.get(id) ?? 0;
-    if (sent >= Math.max(1, before.get(id) ?? 0)) unanswered.set(index, 'stray');
-    else answered.set(id, sent + 1);
-  });
-  return unanswered;
-}
-
-/** The id a tool output names its call by, if it names one. */
-export function toolOutputCallId(item: unknown): string | undefined {
-  if (!isObject(item)) return undefined;
-  const id = item.type === 'local_shell_call_output' && item.call_id === undefined ? item.id : item.call_id;
-  return typeof id === 'string' && id !== '' ? id : undefined;
-}
-
-/** Each `local_shell_call`'s `id`, mapped to its `call_id` where it has both. */
-function shellCallAliases(items: readonly unknown[]): Map<string, string> {
-  const alias = new Map<string, string>();
-  for (const item of items) {
-    if (!isObject(item) || item.type !== 'local_shell_call') continue;
-    const [callId, id] = callIdsOf(item);
-    if (callId !== undefined && id !== undefined) alias.set(id, callId);
-  }
-  return alias;
-}
-
-/** The ids a call item carries for its output to name. */
-function callIdsOf(item: unknown): string[] {
-  if (!isObject(item)) return [];
-  const ids = [item.call_id, item.type === 'local_shell_call' ? item.id : undefined];
-  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && id !== ''))];
+export function continuesEarlierResponse(params: Record<string, unknown> | undefined): boolean {
+  return Boolean(params?.previous_response_id || params?.conversation);
 }
 
 /**
  * The input items for messages in normalized form, as the subscription
- * adapter sends them. A tool output that answers no call, or whose calls
- * earlier outputs answered, is left out (unansweredToolOutputs), and
- * `onDropped` hears the block or item it came from.
+ * adapter sends them. A tool output whose call isn't in the input is left out
+ * (callLessToolOutputs), and `onDropped` hears the block or item it came from,
+ * unless `continuesEarlier` says the request continues an earlier response.
  */
 export function normalizeResponsesInput(
   messages: ProviderRequest['messages'],
   onDropped?: (block?: unknown) => void,
+  continuesEarlier = false,
 ): OpenAIResponsesInputItem[] {
   const output: unknown[] = [];
   // Where each output item came from, by position: the tool_result block it
@@ -171,10 +141,10 @@ export function normalizeResponsesInput(
     flush();
   }
 
-  const unanswered = unansweredToolOutputs(output);
-  if (unanswered.size === 0) return output as OpenAIResponsesInputItem[];
+  const callLess = continuesEarlier ? new Set<number>() : callLessToolOutputs(output);
+  if (callLess.size === 0) return output as OpenAIResponsesInputItem[];
   return output.filter((item, index) => {
-    if (!unanswered.has(index)) return true;
+    if (!callLess.has(index)) return true;
     onDropped?.(source[index] ?? item);
     return false;
   }) as OpenAIResponsesInputItem[];

@@ -13,7 +13,7 @@ import type {
   StreamEmission,
   StreamParser,
 } from './types.js';
-import { responsesToolOutput, toolOutputCallId, unansweredToolOutputs } from '../providers/responses-input.js';
+import { callLessToolOutputs, responsesToolOutput } from '../providers/responses-input.js';
 
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
@@ -84,11 +84,11 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * carried when its items are. Within a message, blocks whose items share a
  * type and id are one item, sent once; a block whose item differs under the
  * same key isn't carried. Everything else is converted to Responses input
- * items in its place, and native items are never rewritten. A tool output,
- * native or converted, whose call no input item carries is left out, and its
- * message reported altered. So is one past as many outputs for a call id as
- * there are calls before it that carry it: the first outputs for a call are
- * the ones sent (unansweredToolOutputs).
+ * items in its place, and native items are never rewritten. A function or
+ * custom tool output, native or converted, whose call isn't in the input is
+ * left out, and its message reported altered (callLessToolOutputs), unless
+ * the request continues an earlier response
+ * (`BuildOptions.continuesEarlierResponse`).
  */
 export class OpenAIResponsesFormatter implements PrefillFormatter {
   readonly name = 'openai-responses';
@@ -155,14 +155,10 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       flushPending();
     }
 
-    const unanswered = unansweredToolOutputs(items);
+    const callLess = options.continuesEarlierResponse ? new Set<number>() : callLessToolOutputs(items);
     const sent = items.filter((item, index) => {
-      const drop = unanswered.get(index);
-      if (drop === undefined) return true;
-      const id = toolOutputCallId(item);
-      options.onNormalize?.(drop === 'stray'
-        ? { kind: 'stray_tool_result_dropped', toolUseId: id!, reason: 'answered' }
-        : { kind: 'orphan_tool_result_dropped', toolUseId: id ?? '<missing>' });
+      if (!callLess.has(index)) return true;
+      options.onNormalize?.({ kind: 'orphan_tool_result_dropped', toolUseId: item.call_id as string });
       options.fidelity?.alter(from[index]!);
       return false;
     });

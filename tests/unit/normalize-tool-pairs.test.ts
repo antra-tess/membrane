@@ -1426,7 +1426,6 @@ describe('PREFIX_REWRITING_NORMALIZE_EVENT_KINDS', () => {
     expect([...PREFIX_REWRITING_NORMALIZE_EVENT_KINDS].sort()).toEqual([
       'orphan_tool_result_dropped',
       'orphan_tool_result_textified',
-      'stray_tool_result_dropped',
       'stray_tool_result_textified',
       'synthetic_pending_result',
     ]);
