@@ -86,10 +86,9 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * same key isn't carried. Everything else is converted to Responses input
  * items in its place, and native items are never rewritten. A tool output,
  * native or converted, whose call no input item carries is left out, and its
- * message reported altered: a result without its call is never sent, alone
- * or as text. So is one past as many outputs for a call id as there are
- * calls before it that carry it: the first outputs for a call are the ones
- * sent (unansweredToolOutputs).
+ * message reported altered. So is one past as many outputs for a call id as
+ * there are calls before it that carry it: the first outputs for a call are
+ * the ones sent (unansweredToolOutputs).
  */
 export class OpenAIResponsesFormatter implements PrefillFormatter {
   readonly name = 'openai-responses';

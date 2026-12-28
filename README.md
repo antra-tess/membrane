@@ -93,7 +93,7 @@ A formatter turns the participants into the provider's message format and parses
 - `AnthropicXmlFormatter`, the default, supports native tools and an XML transcript mode. In XML mode the conversation becomes one participant-labelled transcript, tool calls use `<function_calls>` and `<function_results>`, and the model continues it as a prefill.
 - `NativeFormatter` maps participants to the provider's own user and assistant roles.
 - `CompletionsFormatter` makes a single prompt string for completion endpoints.
-- `OpenAIResponsesFormatter` builds Responses API input, replaying items imported from that API as they were.
+- `OpenAIResponsesFormatter` builds Responses API input, replaying items imported from that API as they were, except a tool output whose call isn't in the input, or a second one for its call, which it leaves out.
 
 Membrane builds a native request, with native tools, whenever the formatter supports one, as the default formatter does. A request's `toolMode: 'xml'`, or a formatter configured for XML, selects the XML transcript instead. [docs/formatters.md](docs/formatters.md) covers the choice and each formatter's options.
 

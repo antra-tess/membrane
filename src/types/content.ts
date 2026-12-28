@@ -27,7 +27,9 @@ export interface TextContent {
   /**
    * Opaque provider-native item this block was derived from (e.g. an OpenAI
    * Responses output item, or an Anthropic server-tool block). Formatters
-   * for its own wire replay it verbatim; other providers must ignore it. A
+   * for its own wire replay it verbatim, except a Responses tool output whose
+   * call isn't in the input, or a second one for its call, which is left
+   * out; other providers must ignore it. A
    * zero-width carrier (`text: ''` plus `rawItem`) has no normalized
    * equivalent. Membrane's build for an adapter that declares
    * `replaysAnthropicServerBlocks` (AnthropicAdapter) sends one holding an

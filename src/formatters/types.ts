@@ -120,7 +120,7 @@ export interface BuildOptions {
    */
   pendingToolCallIds?: ReadonlySet<string>;
 
-  /** Telemetry callback for the tool-pair normalizer's events (`NormalizeEvent`). */
+  /** Telemetry callback for the tool-pair normalizer's events, and the Responses formatter's drops (`NormalizeEvent`). */
   onNormalize?: (event: NormalizeEvent) => void;
 }
 
@@ -129,7 +129,8 @@ export interface BuildOptions {
  * `BuildOptions.onNormalize`: one per block it moves, synthesizes or
  * rewrites, except a result's `toolUseId` renamed `tool_use_id`, which
  * emits none, and `pending_in_flight` for a pending call it leaves
- * unmatched.
+ * unmatched. The two `*_tool_result_dropped` events come from the Responses
+ * formatter alone, one per tool output it leaves out.
  */
 export type NormalizeEvent =
   | { kind: 'block_re_roled'; blockType: string; from: 'user' | 'assistant'; to: 'user' | 'assistant' }

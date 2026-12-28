@@ -26,12 +26,11 @@ export function isResponsesToolOutput(item: unknown): boolean {
  * input, or that names no call at all (`'orphan'`), and one past as many
  * outputs for a call id as there are calls before it that carry it
  * (`'stray'`), counting one when none does, since an output may stand ahead
- * of its call. A result without its call is never sent, alone or as text,
- * and the first outputs for a call, in input order, are the ones sent. An
- * output names its call by `call_id`, and a `local_shell_call_output`, which
- * has none, by its `id`, as either id of a `local_shell_call`. Those two ids
- * count as one call, so an output under each answers it once. An id that is
- * empty, or not a string, names no call.
+ * of its call. The first outputs for a call, in input order, are the ones
+ * sent. An output names its call by `call_id`, and a
+ * `local_shell_call_output`, which has none, by its `id`, as either id of a
+ * `local_shell_call`. Those two ids count as one call, so an output under
+ * each answers it once. An id that is empty, or not a string, names no call.
  */
 export function unansweredToolOutputs(items: readonly unknown[]): Map<number, 'orphan' | 'stray'> {
   const alias = shellCallAliases(items);
