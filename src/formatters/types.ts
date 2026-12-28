@@ -174,6 +174,10 @@ export type NormalizeEvent =
       recoveredChars: number;
       reason: 'cycle_closed' | 'duplicate_in_cycle';
     }
+  /** The Responses formatter left out a tool output whose call isn't in the input. `'<missing>'` for one with no id. */
+  | { kind: 'orphan_tool_result_dropped'; toolUseId: string }
+  /** The Responses formatter left out a tool output past its call's first: earlier outputs answered every call with its id. */
+  | { kind: 'stray_tool_result_dropped'; toolUseId: string; reason: 'answered' }
   | { kind: 'pending_in_flight'; toolUseId: string }
   | {
       /**
