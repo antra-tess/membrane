@@ -28,7 +28,8 @@ export interface TextContent {
    * Opaque provider-native item this block was derived from (e.g. an OpenAI
    * Responses output item, or an Anthropic server-tool block). Formatters
    * for its own wire replay it verbatim, except a Responses function or custom
-   * tool output whose call isn't in the input, which is left out; other
+   * tool output whose call isn't in the input, which is left out unless a
+   * compaction item comes before it; other
    * providers must ignore it. A
    * zero-width carrier (`text: ''` plus `rawItem`) has no normalized
    * equivalent. Membrane's build for an adapter that declares

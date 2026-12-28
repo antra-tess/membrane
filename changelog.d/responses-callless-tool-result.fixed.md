@@ -17,6 +17,10 @@
     `item_reference` in the input, the call may lie outside the input, so every
     output is sent. A caller that runs the formatter itself says so with the
     new `BuildOptions.continuesEarlierResponse`.
+  - An output after a `compaction` item is always sent, since the compacted
+    history may hold its call. If the call really is missing, the request may
+    still be refused, as before. An output before the first compaction item is
+    checked.
   - A stored history that held such an output sends a different prefix after
     the upgrade, so its first request misses the prompt cache from there on.
   - Unchanged: outputs of other types, outputs without a `call_id`, a second

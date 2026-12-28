@@ -21,17 +21,23 @@ function isNormalizedPart(block: unknown): boolean {
  * Only what is certain counts, since losing a real result is worse than
  * sending one the API refuses. So these are all sent: an output of another
  * type, one without a `call_id` (the API's types allow null), one whose id a
- * call of any type carries, a second output for a call, and every output
- * where the input holds an `item_reference`, which may stand for the call.
+ * call of any type carries, a second output for a call, every output where the
+ * input holds an `item_reference`, which may stand for the call, and every
+ * output after a `compaction` item, whose encrypted history may hold the call.
+ * So after a compaction item an output whose call really is missing is sent
+ * too. (`compaction_trigger` only asks for a compaction, and holds no history.)
  */
 export function callLessToolOutputs(items: readonly unknown[]): Set<number> {
   const called = new Set<unknown>();
   const outputs: Array<[number, string]> = [];
+  let compacted = false;
   for (const [index, item] of items.entries()) {
     if (!isObject(item)) continue;
     if (isItemReference(item)) return new Set();
-    if (item.type === 'function_call_output' || item.type === 'custom_tool_call_output') {
-      if (typeof item.call_id === 'string' && item.call_id !== '') outputs.push([index, item.call_id]);
+    if (item.type === 'compaction') {
+      compacted = true;
+    } else if (item.type === 'function_call_output' || item.type === 'custom_tool_call_output') {
+      if (!compacted && typeof item.call_id === 'string' && item.call_id !== '') outputs.push([index, item.call_id]);
     } else if (asString(item.type).endsWith('_call')) {
       called.add(item.call_id);
     }
@@ -57,7 +63,8 @@ export function continuesEarlierResponse(params: Record<string, unknown> | undef
  * The input items for messages in normalized form, as the subscription
  * adapter sends them. A tool output whose call isn't in the input is left out
  * (callLessToolOutputs), and `onDropped` hears the block or item it came from,
- * unless `continuesEarlier` says the request continues an earlier response.
+ * unless it comes after a compaction item or `continuesEarlier` says the
+ * request continues an earlier response.
  */
 export function normalizeResponsesInput(
   messages: ProviderRequest['messages'],

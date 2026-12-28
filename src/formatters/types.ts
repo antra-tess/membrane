@@ -184,7 +184,7 @@ export type NormalizeEvent =
       recoveredChars: number;
       reason: 'cycle_closed' | 'duplicate_in_cycle';
     }
-  /** The Responses formatter left out a tool output whose call isn't in the input. */
+  /** The Responses formatter left out a tool output whose call isn't in the input, with no compaction item before it. */
   | { kind: 'orphan_tool_result_dropped'; toolUseId: string }
   | { kind: 'pending_in_flight'; toolUseId: string }
   | {

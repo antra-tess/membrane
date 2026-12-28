@@ -234,6 +234,62 @@ describe('Responses: what the check can\'t judge is sent as given', () => {
     });
   }
 
+  const compaction = { type: 'compaction', encrypted_content: 'opaque' };
+  const customOutput = (id: string) => ({ type: 'custom_tool_call_output', call_id: id, output: 'carried' });
+  // An output after a compaction item is sent; one before the first is judged by the calls anywhere in the input.
+  const compacted: Record<string, { given: unknown[]; dropped: number[] }> = {
+    'after it': { given: [compaction, output('call_8'), customOutput('call_9')], dropped: [] },
+    'before it': { given: [output('call_8'), customOutput('call_9'), compaction], dropped: [0, 1] },
+    'on both sides, with one call_id': { given: [output('call_9'), compaction, output('call_9')], dropped: [0] },
+    'before it, with the call after it': { given: [output('call_1'), compaction, called('call_1')], dropped: [] },
+    'between two': { given: [output('call_7'), compaction, output('call_8'), compaction, output('call_9')], dropped: [0] },
+    'before a compaction_trigger, which holds no history': { given: [output('call_9'), { type: 'compaction_trigger' }], dropped: [0] },
+    'after a compaction_trigger, which holds no history': { given: [{ type: 'compaction_trigger' }, output('call_9')], dropped: [1] },
+  };
+  for (const [name, { given, dropped }] of Object.entries(compacted)) {
+    it(`compaction item, call-less output ${name}: leaves out ${dropped.length}`, () => {
+      const kept = given.filter((_, index) => !dropped.includes(index));
+      const { items, altered, events } = build(given.map((item) => ({ participant: 'Agent', content: [], metadata: { openaiResponsesItems: [item] } })));
+      expect(items).toEqual(kept);
+      expect(altered).toEqual(dropped);
+      expect(events).toEqual(dropped.map((index) => ({ kind: 'orphan_tool_result_dropped', toolUseId: (given[index] as any).call_id })));
+      const heard: unknown[] = [];
+      expect(normalizeResponsesInput(given as any, (block) => heard.push(block))).toEqual(kept);
+      expect(heard).toEqual(dropped.map((index) => given[index]));
+    });
+  }
+
+  it('judges a converted tool_result by the compaction item too', () => {
+    const { items, altered } = build([
+      { participant: 'User', content: [result('call_8')] },
+      { participant: 'Agent', content: [{ type: 'text', text: '', rawItem: compaction }] },
+      { participant: 'User', content: [result('call_9')] },
+    ]);
+    expect(items).toEqual([compaction, sent('call_9')]);
+    expect(altered).toEqual([0]);
+  });
+
+  it('the subscription adapter sends the output after a compaction item, and leaves out the one before it', async () => {
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{}', { status: 400 });
+    }));
+    const before = { type: 'tool_result', tool_use_id: 'call_8', content: 'zz-before' };
+    const heard: unknown[] = [];
+    await new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'zz-token' }) }).complete({
+      model: 'gpt-5.4', maxTokens: 32,
+      messages: [
+        { role: 'user', content: [before] },
+        compaction,
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_9', content: '42' }] },
+      ],
+    } as any, { onContentAltered: (block) => heard.push(block) }).catch(() => undefined);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].input).toEqual([compaction, { type: 'function_call_output', call_id: 'call_9', output: '42' }]);
+    expect(heard).toEqual([before]);
+  });
+
   it('doesn\'t take an item that isn\'t a call, but carries a call_id, for the call', () => {
     const message = { ...user('Look.'), call_id: 'call_9' };
     const reasoning = { type: 'reasoning', id: 'rs_1', summary: [], call_id: 'call_9' };
