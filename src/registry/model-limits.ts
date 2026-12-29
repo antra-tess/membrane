@@ -24,7 +24,10 @@ const TWO_HUNDRED_K: ModelLimits = { maxContextTokens: 200_000, maxOutputTokens:
 // Claude Fable 5.2's row is from Anthropic's models API (`max_input_tokens`
 // and `max_tokens`), and Claude Mythos 5.2's from its docs page
 // (https://platform.claude.com/docs/en/models/mythos-5-2/overview), both read
-// 2026-11-09.
+// 2026-11-09. Claude Opus 5.6's is from the models API, read 2026-12-24, and
+// Claude Sonnet 5.6's from its docs page
+// (https://platform.claude.com/docs/en/models/sonnet-5-6/overview), read the
+// same day.
 const LIMITS_TABLE: readonly LimitsRow[] = [
   { id: 'claude-fable-5-2', ...ONE_M },
   { id: 'claude-fable-5-1', ...ONE_M },
@@ -33,8 +36,10 @@ const LIMITS_TABLE: readonly LimitsRow[] = [
   { id: 'claude-mythos-5-1', ...ONE_M },
   { id: 'claude-mythos-5', ...ONE_M },
   { id: 'claude-mythos-preview', ...ONE_M },
+  { id: 'claude-opus-5-6', ...ONE_M },
   { id: 'claude-opus-5-5', ...ONE_M },
   { id: 'claude-opus-5', ...ONE_M },
+  { id: 'claude-sonnet-5-6', ...ONE_M },
   { id: 'claude-sonnet-5-5', ...ONE_M },
   { id: 'claude-sonnet-5', ...ONE_M },
   { id: 'claude-haiku-5-5', ...ONE_M },
