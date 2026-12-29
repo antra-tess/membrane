@@ -1,6 +1,9 @@
 import { unreportedUsage } from '../utils/usage.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { continuesEarlierResponse, nativeInputForRequest, normalizeResponsesInput } from './responses-input.js';
+import {
+  continuesEarlierResponse, nativeInputForRequest, normalizeResponsesInput,
+  takesCacheBreakpoints, withCacheBreakpoints, withoutCacheMarkers,
+} from './responses-input.js';
 import { blockHandedIn, convertMcpMedia } from '../utils/mcp-media.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
 import { fetchWithCredentials, type CredentialResolver } from './credentials.js';
@@ -422,7 +425,7 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     onContentAltered: ((block?: unknown) => void) | undefined,
     continuesEarlier: boolean,
   ): ReturnType<typeof normalizeResponsesInput> {
-    const converted = convertMcpMedia(messages as unknown[]) as ProviderRequest['messages'];
+    const converted = convertMcpMedia(withoutCacheMarkers(messages as unknown[])) as ProviderRequest['messages'];
     const handedIn = blockHandedIn(messages as unknown[], converted as unknown[]);
     return normalizeResponsesInput(
       converted,
@@ -479,7 +482,9 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     // request, so it goes as the placeholder in either mode.
     responsesRequest.input = this.subscription
       ? this.subscriptionInput(request.messages, onContentAltered, continuesEarlierResponse(responsesRequest))
-      : nativeInputForRequest(request.messages, onContentAltered);
+      : takesCacheBreakpoints(responsesRequest.model)
+        ? withCacheBreakpoints(nativeInputForRequest(request.messages, onContentAltered))
+        : withoutCacheMarkers(nativeInputForRequest(request.messages, onContentAltered));
     responsesRequest.store = false;
     responsesRequest.include = this.mergeEncryptedReasoningInclude(responsesRequest.include);
     if (this.subscription) {

@@ -9,6 +9,8 @@
     round report, and `hooks.onNormalize` hears a new `NormalizeEvent` kind,
     `orphan_tool_result_dropped`. A TypeScript `switch` that must cover every
     kind needs it added.
+  - A `cacheBreakpoint` on a message whose output is left out marks the last
+    item sent before it, as for a message that sends nothing.
   - `OpenAIResponsesAPIAdapter` in subscription mode does the same for messages
     a host hands it in normalized form, and reports each output through
     `onContentAltered`. With an API key, the adapter still sends the native

@@ -89,6 +89,10 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * left out, and its message reported altered (callLessToolOutputs), unless it
  * comes after a compaction item or the request continues an earlier response
  * (`BuildOptions.continuesEarlierResponse`).
+ *
+ * A message's cacheBreakpoint goes as `cache_control` on a copy of the last item
+ * sent up to its end. That isn't a Responses field: the adapter turns it into the
+ * breakpoint its API takes, or removes it.
  */
 export class OpenAIResponsesFormatter implements PrefillFormatter {
   readonly name = 'openai-responses';
@@ -110,15 +114,22 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         items.push(item);
       }
     };
+    // The last item up to the end of each message with a cacheBreakpoint, by
+    // position. Placed once it's known which outputs are left out.
+    const marks: number[] = [];
     let hasImportedItems = false;
 
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
       const onAltered = options.fidelity ? () => options.fidelity!.alter(index) : undefined;
+      const markEnd = () => {
+        if (message.cacheBreakpoint && options.promptCaching !== false) marks.push(items.length - 1);
+      };
       const nativeItems = message.metadata?.[OPENAI_RESPONSES_ITEMS_METADATA_KEY];
       if (Array.isArray(nativeItems)) {
         push(index, nativeItems as NativeItem[]);
         hasImportedItems = true;
+        markEnd();
         continue;
       }
 
@@ -153,9 +164,17 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         }
       }
       flushPending();
+      markEnd();
     }
 
     const callLess = options.continuesEarlierResponse ? new Set<number>() : callLessToolOutputs(items);
+    for (let at of marks) {
+      // A message that sends nothing, or whose output is left out, falls back to
+      // an earlier item. Skipping one already marked keeps a marker per mark,
+      // which receipts are matched by.
+      while (at >= 0 && (callLess.has(at) || items[at]!.cache_control)) at--;
+      if (at >= 0) items[at] = { ...items[at]!, cache_control: { type: 'ephemeral' } };
+    }
     const sent = items.filter((item, index) => {
       if (!callLess.has(index)) return true;
       options.onNormalize?.({ kind: 'orphan_tool_result_dropped', toolUseId: item.call_id as string });

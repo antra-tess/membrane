@@ -302,6 +302,72 @@ function nativeParts(parts: unknown[], onAltered?: (part: unknown) => void): unk
   return changed ? decided : parts;
 }
 
+/** `prompt_cache_breakpoint` came with GPT-5.6; an earlier model refuses it. */
+export function takesCacheBreakpoints(model: string): boolean {
+  const version = /^gpt-(\d+)(?:\.(\d+))?(?![\d.])/.exec(model);
+  if (!version) return false;
+  const major = Number(version[1]);
+  return major > 5 || (major === 5 && Number(version[2] ?? 0) >= 6);
+}
+
+/** Take the formatter's `cache_control` off each item, which isn't a Responses field. */
+export function withoutCacheMarkers<T>(items: T[]): T[] {
+  if (!items.some((item) => isObject(item) && item.cache_control)) return items;
+  return items.map((item) => {
+    if (!isObject(item) || !item.cache_control) return item;
+    const { cache_control: _marker, ...rest } = item;
+    return rest as T;
+  });
+}
+
+/**
+ * Turn the formatter's `cache_control` on an item into the API's
+ * `prompt_cache_breakpoint`. The API writes the latest three of these and its
+ * own at the last message's end, so a fourth is written only where the two
+ * coincide: with unmarked messages after it, the earliest one isn't.
+ */
+export function withCacheBreakpoints(items: OpenAIResponsesInputItem[]): OpenAIResponsesInputItem[] {
+  const out = withoutCacheMarkers(items);
+  if (out === items) return items;
+  items.forEach((item, index) => { if (isObject(item) && item.cache_control) placeCacheBreakpoint(out, index); });
+  return out;
+}
+
+const BREAKPOINT_PARTS = ['input_text', 'input_image', 'input_file', 'input_audio'];
+
+/**
+ * OpenAI honours a breakpoint on the content of a user, developer or system
+ * message and of a tool output. It accepts one on an assistant message and
+ * caches nothing there (gpt-5.6-sol, 2026-12-29), and reasoning and tool calls
+ * have no content to carry it, so it goes on the last item up to `index` that
+ * can hold it.
+ */
+function placeCacheBreakpoint(items: OpenAIResponsesInputItem[], index: number): void {
+  for (let i = index; i >= 0; i--) {
+    const item = items[i];
+    if (!isObject(item)) continue;
+    const isOutput = item.type === 'function_call_output' || item.type === 'custom_tool_call_output';
+    if (!isOutput && ((item.type !== 'message' && item.type !== undefined) || item.role === 'assistant')) continue;
+    const key = isOutput ? 'output' : 'content';
+    const value = item[key];
+    // To the cache, a string and a one-part array are the same prefix.
+    const parts = typeof value === 'string' ? [{ type: 'input_text', text: value }] : value;
+    if (!Array.isArray(parts)) continue;
+    // One on an empty tool output turns caching off for the whole request, with no error.
+    const holdsBreakpoint = (part: unknown) => isObject(part) && BREAKPOINT_PARTS.includes(asString(part.type))
+      && !(part.type === 'input_text' && !part.text);
+    let at = parts.length - 1;
+    while (at >= 0 && !holdsBreakpoint(parts[at])) at--;
+    if (at < 0) continue;
+    if (!parts[at].prompt_cache_breakpoint) {
+      const marked = [...parts];
+      marked[at] = { ...parts[at], prompt_cache_breakpoint: { mode: 'explicit' } };
+      items[i] = { ...item, [key]: marked };
+    }
+    return;
+  }
+}
+
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
