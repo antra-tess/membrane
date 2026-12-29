@@ -468,7 +468,7 @@ function imageNote(block: Extract<ToolResultContentBlock, { type: 'image' }>): s
   return `[Image: ${image.mediaType}, ~${sizeKb}KB, not shown to you]`;
 }
 
-function renderResultContentString(result: ToolResult): string {
+function renderResultContentString(result: ToolResult, separator = '\n'): string {
   if (typeof result.content === 'string') {
     return result.content;
   }
@@ -481,7 +481,7 @@ function renderResultContentString(result: ToolResult): string {
       parts.push(imageNote(block));
     }
   }
-  return parts.join('\n');
+  return parts.join(separator);
 }
 
 /**
@@ -1124,22 +1124,9 @@ export function formatToolResultsForSplitTurn(results: ToolResult[]): SplitTurnC
 }
 
 function formatSingleResultXml(result: ToolResult): string {
-  let xml = resultOpenXml(result);
-
-  if (typeof result.content === 'string') {
-    xml += guardResultContent(result.content);
-  } else if (Array.isArray(result.content)) {
-    for (const block of result.content) {
-      if (block.type === 'text') {
-        xml += guardResultContent(block.text);
-      } else if (block.type === 'image') {
-        xml += guardResultContent(imageNote(block));
-      }
-    }
-  }
-
-  xml += resultCloseXml(result);
-  return xml;
+  // Adjacent blocks after the image split can form an entity across their boundary.
+  const content = renderResultContentString(result, '');
+  return resultOpenXml(result) + guardResultContent(content) + resultCloseXml(result);
 }
 
 export interface SplitResultsRound {

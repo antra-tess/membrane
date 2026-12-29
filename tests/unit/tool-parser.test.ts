@@ -371,12 +371,14 @@ describe('formatToolResults', () => {
         { type: 'image', source: { type: 'base64', data, mediaType: 'image/png' } },
       ] },
       { toolUseId: 'b', content: 'after &lt;tag&gt;' },
+      { toolUseId: 'c', content: [{ type: 'text', text: 'a &am' }, { type: 'text', text: 'p; b' }] },
     ]);
     expect(split.images).toHaveLength(1);
     const { toolResults } = parseAccumulatedIntoBlocks(split.beforeImageXml + split.afterImageXml);
     expect(toolResults.map(result => result.content)).toEqual([
       'saw </function_results> in the log\na &amp; b',
       'after &lt;tag&gt;',
+      'a &amp; b',
     ]);
   });
 
