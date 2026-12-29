@@ -84,7 +84,9 @@ function flattenWireBlocks(rawRequest: unknown): ReceiptUnit[] {
         return;
       }
       const record = message as Record<string, unknown>;
-      const content = (message as Record<string, unknown>).content;
+      // An OpenAI Responses item holds a tool result's parts in `output`, and
+      // a call or a reasoning item has neither.
+      const content = record.content ?? (Array.isArray(record.output) ? record.output : undefined);
       if (Array.isArray(content) && content.length === 0 && record.output_config != null) {
         out.push({
           identity: { surface: 'message', messageIndex, role: record.role, output_config: record.output_config },
@@ -104,7 +106,7 @@ function flattenWireBlocks(rawRequest: unknown): ReceiptUnit[] {
       } else {
         out.push({
           identity: {
-            surface: 'message', messageIndex, role: record.role, content,
+            surface: 'message', messageIndex, role: record.role, content: content ?? message,
             ...(record.output_config != null ? { output_config: record.output_config } : {}),
           },
           marked: hasCacheControl(message),
@@ -117,7 +119,9 @@ function flattenWireBlocks(rawRequest: unknown): ReceiptUnit[] {
 }
 
 function hasCacheControl(value: unknown): boolean {
-  return Boolean(value && typeof value === 'object' && (value as Record<string, unknown>).cache_control);
+  if (!value || typeof value !== 'object') return false;
+  const block = value as Record<string, unknown>;
+  return Boolean(block.cache_control || block.prompt_cache_breakpoint);
 }
 
 function stableStringify(value: unknown): string {

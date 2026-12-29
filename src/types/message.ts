@@ -35,8 +35,9 @@ export interface NormalizedMessage {
   metadata?: MessageMetadata;
 
   /**
-   * Cache breakpoint for Anthropic prompt caching.
-   * When true, content up to and including this message will have cache_control applied.
+   * Prompt-cache breakpoint: Anthropic's cache_control, or OpenAI's
+   * prompt_cache_breakpoint on the Responses API (GPT-5.6 and later).
+   * When true, content up to and including this message is marked.
    * Multiple messages can have cacheBreakpoint for multiple cache points.
    */
   cacheBreakpoint?: boolean;
