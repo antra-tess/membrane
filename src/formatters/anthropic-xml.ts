@@ -741,6 +741,7 @@ When you want to use a tool, output:
       name: tool.name,
       description: tool.description,
       input_schema: tool.inputSchema,
+      ...(tool.eagerInputStreaming ? { eager_input_streaming: true } : {}),
     }));
   }
 }
