@@ -74,31 +74,6 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
 }
 
 /**
- * Mark the end of `items` as a prompt-cache breakpoint. OpenAI honours one on
- * the content of a user, developer or system message or of a tool output; on
- * an assistant message it accepts the field and caches nothing (gpt-5.6-sol,
- * 2026-12-29), and reasoning and tool calls have no content to carry it. So
- * the marker goes on the last item that can hold it.
- */
-function markCacheBreakpoint(items: NativeItem[]): void {
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]!;
-    const isOutput = item.type === 'function_call_output';
-    if (!isOutput && ((item.type !== 'message' && item.type !== undefined) || item.role === 'assistant')) continue;
-    const key = isOutput ? 'output' : 'content';
-    // A string output and a one-part array are the same prefix to the cache.
-    const parts = isOutput && typeof item.output === 'string' && item.output
-      ? [{ type: 'input_text', text: item.output }]
-      : item[key];
-    if (!Array.isArray(parts)) continue;
-    const last = parts.at(-1) as { type?: unknown } | undefined;
-    if (!last || !['input_text', 'input_image', 'input_file'].includes(String(last.type))) continue;
-    items[i] = { ...item, [key]: [...parts.slice(0, -1), { ...last, prompt_cache_breakpoint: { mode: 'explicit' } }] };
-    return;
-  }
-}
-
-/**
  * Formatter for stateless, provider-native OpenAI Responses histories.
  *
  * Native items, in message metadata under `openaiResponsesItems` or on
@@ -109,8 +84,11 @@ function markCacheBreakpoint(items: NativeItem[]): void {
  * carried when its items are. Within a message, blocks whose items share a
  * type and id are one item, sent once; a block whose item differs under the
  * same key isn't carried. Everything else is converted to Responses input
- * items in its place, and native items are never rewritten, except that a
- * copy carries the `prompt_cache_breakpoint` of a message's cacheBreakpoint.
+ * items in its place, and native items are never rewritten.
+ *
+ * A message's cacheBreakpoint goes as `cache_control` on a copy of its last
+ * item. That isn't a Responses field: the adapter turns it into the
+ * breakpoint its API takes, or removes it.
  */
 export class OpenAIResponsesFormatter implements PrefillFormatter {
   readonly name = 'openai-responses';
@@ -128,11 +106,16 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
       const onAltered = options.fidelity ? () => options.fidelity!.alter(index) : undefined;
+      const markEnd = (from: number) => {
+        if (!message.cacheBreakpoint || options.promptCaching === false || items.length === from) return;
+        items.push({ ...items.pop()!, cache_control: { type: 'ephemeral' } });
+      };
+      const start = items.length;
       const nativeItems = message.metadata?.[OPENAI_RESPONSES_ITEMS_METADATA_KEY];
       if (Array.isArray(nativeItems)) {
         items.push(...nativeItems as NativeItem[]);
         hasImportedItems = true;
-        if (message.cacheBreakpoint && options.promptCaching !== false) markCacheBreakpoint(items);
+        markEnd(start);
         continue;
       }
 
@@ -167,7 +150,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         }
       }
       flushPending();
-      if (message.cacheBreakpoint && options.promptCaching !== false) markCacheBreakpoint(items);
+      markEnd(start);
     }
 
     // `instructions` is a request field apart from the input items, so sending

@@ -55,14 +55,15 @@ export function wireBlocksInOrder(surfaces: WireCacheSurfaces): Array<Record<str
       } else {
         collect(content);
       }
+      // OpenAIResponsesFormatter marks a whole input item.
+      const item = message as Record<string, unknown> | null;
+      if (item?.cache_control) blocks.push(item);
     }
   }
   return blocks;
 }
 
-/** An OpenAI Responses item's `prompt_cache_breakpoint`s aren't counted: that
- * API takes any number of them, and writes the latest four.
- * Anthropic's cache prefix runs tools, then system, then messages, so a deeper marker caches a longer prefix. */
+/** Anthropic's cache prefix runs tools, then system, then messages, so a deeper marker caches a longer prefix. */
 export function collectMarkedBlocks(surfaces: WireCacheSurfaces): Array<Record<string, unknown>> {
   return wireBlocksInOrder(surfaces).filter((block) => block.cache_control);
 }

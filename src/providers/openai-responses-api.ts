@@ -1,6 +1,6 @@
 import { unreportedUsage } from '../utils/usage.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { nativeInputForRequest, normalizeResponsesInput } from './responses-input.js';
+import { nativeInputForRequest, normalizeResponsesInput, takesCacheBreakpoints, withCacheBreakpoints, withoutCacheMarkers } from './responses-input.js';
 import { blockHandedIn, convertMcpMedia } from '../utils/mcp-media.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
 import { fetchWithCredentials, type CredentialResolver } from './credentials.js';
@@ -166,31 +166,6 @@ function functionToolStrictness(toolName: unknown, strict: unknown, position: nu
 }
 
 const MAX_QUOTED_STRICT_CHARS = 40;
-
-/** `prompt_cache_breakpoint` came with GPT-5.6; an earlier model refuses it. */
-function takesCacheBreakpoints(model: string): boolean {
-  const version = /^gpt-(\d+)(?:\.(\d+))?(?![\d.])/.exec(model);
-  if (!version) return false;
-  const major = Number(version[1]);
-  return major > 5 || (major === 5 && Number(version[2] ?? 0) >= 6);
-}
-
-function withoutCacheBreakpoints(input: OpenAIResponsesInputItem[]): OpenAIResponsesInputItem[] {
-  return input.map((item) => {
-    if (!isEventObject(item)) return item;
-    const key = Array.isArray(item.content) ? 'content' : Array.isArray(item.output) ? 'output' : undefined;
-    const parts = key && (item[key] as Array<Record<string, unknown> | null>);
-    if (!parts || !parts.some((part) => part?.prompt_cache_breakpoint)) return item;
-    return {
-      ...item,
-      [key]: parts.map((part) => {
-        if (!part?.prompt_cache_breakpoint) return part;
-        const { prompt_cache_breakpoint: _marker, ...rest } = part;
-        return rest;
-      }),
-    };
-  });
-}
 
 /** A cache key is any JSON string, a header value is not: anything beyond
  * short visible ASCII is sent as a digest, which is just as stable. */
@@ -501,11 +476,10 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     // An input_image whose data: URL holds no image would be refused on every
     // request, so it goes as the placeholder in either mode.
     responsesRequest.input = this.subscription
-      ? this.subscriptionInput(request.messages, onContentAltered)
-      : nativeInputForRequest(request.messages, onContentAltered);
-    if (this.subscription || !takesCacheBreakpoints(responsesRequest.model)) {
-      responsesRequest.input = withoutCacheBreakpoints(responsesRequest.input);
-    }
+      ? this.subscriptionInput(withoutCacheMarkers(request.messages), onContentAltered)
+      : takesCacheBreakpoints(responsesRequest.model)
+        ? withCacheBreakpoints(nativeInputForRequest(request.messages, onContentAltered))
+        : withoutCacheMarkers(nativeInputForRequest(request.messages, onContentAltered));
     responsesRequest.store = false;
     responsesRequest.include = this.mergeEncryptedReasoningInclude(responsesRequest.include);
     if (this.subscription) {

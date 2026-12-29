@@ -1,71 +1,99 @@
-import { describe, expect, it } from 'vitest';
-import { computeCacheWireReceipt } from '../../src/cache-wire-receipt.js';
-import { OpenAIResponsesFormatter } from '../../src/formatters/openai-responses.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OpenAIResponsesFormatter, OPENAI_RESPONSES_ITEMS_METADATA_KEY } from '../../src/formatters/openai-responses.js';
+import { Membrane } from '../../src/membrane.js';
 import { OpenAIResponsesAPIAdapter } from '../../src/providers/openai-responses-api.js';
 
+afterEach(() => vi.unstubAllGlobals());
+
 const BP = { mode: 'explicit' };
-const options = { participantMode: 'multiuser' as const, assistantParticipant: 'Codex' };
-const user = (text: string, cacheBreakpoint = false) => ({ participant: 'user', content: [{ type: 'text' as const, text }], ...(cacheBreakpoint ? { cacheBreakpoint } : {}) });
-const build = (messages: any[], extra = {}) => new OpenAIResponsesFormatter().buildMessages(messages, { ...options, ...extra }).messages as any[];
-const wire = async (messages: any[], model = 'gpt-5.6-sol', subscription = false) => {
-  let sent: any;
-  const adapter = new OpenAIResponsesAPIAdapter({
-    apiKey: 'x', baseURL: 'http://127.0.0.1:9',
-    ...(subscription ? { mode: 'subscription' as const, credentials: async () => ({ token: 't' }) } : {}),
+const text = (value: string) => ({ type: 'text' as const, text: value });
+const user = (value: string, cacheBreakpoint = false) => ({ participant: 'user', content: [text(value)], cacheBreakpoint });
+const agent = (value: string, cacheBreakpoint = false) => ({ participant: 'Codex', content: [text(value)], cacheBreakpoint });
+const result = (value: unknown, cacheBreakpoint = false, id = 'c1') => ({ participant: 'user', content: [{ type: 'tool_result', toolUseId: id, content: value }], cacheBreakpoint });
+const native = (items: unknown[], cacheBreakpoint = false) => ({ participant: 'user', content: [], metadata: { [OPENAI_RESPONSES_ITEMS_METADATA_KEY]: items }, cacheBreakpoint });
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.freeze(value); Object.values(value).forEach(freeze); }
+  return value;
+}
+
+/** Send frozen messages through membrane; what went out, and what the caller was told. */
+async function send(messages: unknown[], { model = 'gpt-5.6-sol', subscription = false, promptCaching = true } = {}) {
+  let body: any;
+  const reply = { status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }], usage: { input_tokens: 1, output_tokens: 1 } };
+  vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: { body: string }) => {
+    body = JSON.parse(init.body);
+    return subscription
+      ? new Response(`data: ${JSON.stringify({ type: 'response.completed', response: reply })}\n\n`)
+      : new Response(JSON.stringify(reply));
+  }));
+  const receipts: any[] = [];
+  const adapter = new OpenAIResponsesAPIAdapter(subscription
+    ? { mode: 'subscription', sessionId: 's', credentials: async () => ({ token: 't' }) } : { apiKey: 'x' });
+  const response = await new Membrane(adapter, { formatter: new OpenAIResponsesFormatter(), assistantParticipant: 'Codex' }).complete({
+    messages: freeze(messages) as any, config: { model, maxTokens: 10 }, cacheMarkers: 'cm-owned', promptCaching,
+    onCacheWireReceipt: (receipt) => receipts.push(receipt),
   });
-  await adapter.complete({ model, messages, maxTokens: 10 } as any, { onRequest: (body) => { sent = body; } }).catch(() => {});
-  return sent;
-};
+  return { body, input: body.input as any[], markers: receipts[0].markers as any[], counted: response.details.cache.markersInRequest };
+}
+const marked = (input: any[]) => input.flatMap((item, i) => {
+  const parts = item.content ?? item.output;
+  return Array.isArray(parts) && parts.some((part: any) => part.prompt_cache_breakpoint) ? [i] : [];
+});
 
 describe('OpenAI cache breakpoints', () => {
-  it('marks the message the caller marked', () => {
-    const [first, second] = build([user('a', true), user('b')]);
-    expect(first.content).toEqual([{ type: 'input_text', text: 'a', prompt_cache_breakpoint: BP }]);
-    expect(second.content).toEqual([{ type: 'input_text', text: 'b' }]);
+  it('marks the messages the caller marked, and says so in the receipt', async () => {
+    const { input, markers, counted } = await send([user('a', true), user('b'), user('c', true)]);
+    expect(input[0]).toEqual({ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'a', prompt_cache_breakpoint: BP }] });
+    expect(marked(input)).toEqual([0, 2]);
+    expect(markers).toHaveLength(2);
+    expect(counted).toBe(2);
   });
 
-  it('moves a marker off an assistant message, which OpenAI ignores, to the item before it', () => {
-    const items = build([user('question'), { participant: 'Codex', content: [{ type: 'text', text: 'answer' }], cacheBreakpoint: true }, user('next')]);
-    expect(items.map((i) => !!i.content[0].prompt_cache_breakpoint)).toEqual([true, false, false]);
+  it('moves a marker off an assistant message to the item before it; the receipt keeps one marker per caller mark', async () => {
+    const { input, markers } = await send([user('question', true), agent('answer', true), agent('more', true), user('next', true)]);
+    expect(marked(input)).toEqual([0, 3]);
+    expect(markers).toHaveLength(4);
   });
 
-  it('marks a string tool output as a one-part array, past the reasoning and call after it', () => {
-    const items = build([
-      { participant: 'user', content: [{ type: 'tool_result', toolUseId: 'c1', content: 'seen' }] },
-      { participant: 'Codex', content: [{ type: 'redacted_thinking', data: 'opaque' }, { type: 'tool_use', id: 'c2', name: 'look', input: {} }], cacheBreakpoint: true },
-    ]);
-    expect(items[0].output).toEqual([{ type: 'input_text', text: 'seen', prompt_cache_breakpoint: BP }]);
+  it('marks a string tool output or string content as a one-part array', async () => {
+    const { input } = await send([native([{ role: 'developer', content: 'rules' }], true), result('seen', true)]);
+    expect(input[0]).toEqual({ role: 'developer', content: [{ type: 'input_text', text: 'rules', prompt_cache_breakpoint: BP }] });
+    expect(input[1].output).toEqual([{ type: 'input_text', text: 'seen', prompt_cache_breakpoint: BP }]);
   });
 
-  it('leaves the native item it marks unchanged', () => {
-    const rawItem = { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'native' }] };
-    const [item] = build([{ participant: 'user', content: [{ type: 'text', text: 'native', rawItem }], cacheBreakpoint: true }]);
-    expect(item.content[0].prompt_cache_breakpoint).toEqual(BP);
-    expect(rawItem.content[0]).toEqual({ type: 'input_text', text: 'native' });
+  it('keeps a native breakpoint already there, with its lifetime', async () => {
+    const own = { mode: 'explicit', ttl: '12h' };
+    const { input } = await send([native([{ role: 'user', content: [{ type: 'input_text', text: 'a', prompt_cache_breakpoint: own }] }]), agent('b', true)]);
+    expect(input[0].content[0].prompt_cache_breakpoint).toEqual(own);
   });
 
-  it('adds none when caching is off or there is nothing to mark', () => {
-    expect(build([user('a', true)], { promptCaching: false })[0].content[0]).not.toHaveProperty('prompt_cache_breakpoint');
-    expect(build([{ participant: 'Codex', content: [{ type: 'text', text: 'only' }], cacheBreakpoint: true }])[0].content[0]).not.toHaveProperty('prompt_cache_breakpoint');
+  it('keeps the breakpoint on an image that goes as a placeholder', async () => {
+    const { input } = await send([native([{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/svg+xml;base64,PHN2Zy8+' }] }], true)]);
+    expect(input[0].content[0]).toMatchObject({ type: 'input_text', prompt_cache_breakpoint: BP });
   });
 
-  it('sends them only to API models that take them', async () => {
-    const items = build([user('a', true), { participant: 'user', content: [{ type: 'tool_result', toolUseId: 'c', content: 'r' }], cacheBreakpoint: true }]);
-    for (const [model, subscription, count] of [['gpt-5.6-sol', false, 2], ['gpt-6.3-astra', false, 2], ['gpt-6', false, 2],
-      ['gpt-5.4', false, 0], ['gpt-5', false, 0], ['gpt-4.1', false, 0], ['o3', false, 0], ['gpt-5.6-sol', true, 0]] as const) {
-      const body = await wire(items, model, subscription);
-      expect([model, subscription, JSON.stringify(body).split('"prompt_cache_breakpoint"').length - 1]).toEqual([model, subscription, count]);
-    }
+  it.each([['gpt-5.4', false], ['gpt-5', false], ['o3', false], ['gpt-5.6-sol', true]] as const)(
+    'sends %s (subscription: %s) the body it gets without marks', async (model, subscription) => {
+      const history = (mark: boolean) => [user('a', mark), agent('b', mark), result('r', mark)];
+      const { body } = await send(history(true), { model, subscription });
+      expect(body).toEqual((await send(history(false), { model, subscription })).body);
+      expect(body.input[2].output).toBe('r');
+    });
+
+  it.each(['gpt-5.6-sol', 'gpt-6', 'gpt-6.3-astra'])('sends them to %s', async (model) => {
+    expect(marked((await send([user('a', true)], { model })).input)).toEqual([0]);
   });
 
-  it('receipts count each marker and tell a changed prefix from an unchanged one', () => {
-    const call = (input: object) => ({ participant: 'Codex', content: [{ type: 'tool_use', id: 'c', name: 'look', input }] });
-    const result = { participant: 'user', content: [{ type: 'tool_result', toolUseId: 'c', content: 'r' }], cacheBreakpoint: true };
-    const hashes = (messages: any[]) => computeCacheWireReceipt({ messages: build(messages) }).markers.map((m) => m.prefixHash);
-    const [a, b, none] = hashes([user('a', true), call({ at: 1 }), result]);
-    const [a2, b2] = hashes([user('a', true), call({ at: 2 }), result]);
-    expect(none).toBeUndefined();
-    expect(a2).toBe(a);
-    expect(b2).not.toBe(b);
+  it('sends and reports none with caching off', async () => {
+    const { input, markers } = await send([user('a', true)], { promptCaching: false });
+    expect(marked(input)).toEqual([]);
+    expect(markers).toEqual([]);
+  });
+
+  it('hashes which call a tool output answers', async () => {
+    const hash = async (first: string, second: string) => (await send([result('found', false, first), result('absent', true, second)])).markers[0].prefixHash;
+    expect(await hash('a', 'b')).toBe(await hash('a', 'b'));
+    expect(await hash('a', 'b')).not.toBe(await hash('b', 'a'));
   });
 });
