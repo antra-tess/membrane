@@ -453,7 +453,14 @@ export class BedrockAdapter implements ProviderAdapter {
     }
 
     if (request.tools && request.tools.length > 0) {
-      params.tools = (request.tools as Array<Record<string, any>>).map(t => stripCacheTtl(t));
+      // Sonnet 4.5 on Bedrock refuses a whole request over this field ("Extra
+      // inputs are not permitted"). Without it the tool's input arrives a
+      // finished parameter at a time.
+      const refusesEager = bedrockModelId?.includes('claude-sonnet-4-5') === true;
+      params.tools = (request.tools as Array<Record<string, any>>).map(t => {
+        const { eager_input_streaming, ...tool } = stripCacheTtl(t);
+        return eager_input_streaming === undefined || refusesEager ? tool : { ...tool, eager_input_streaming };
+      });
     }
 
     if ((request as any).thinking) {

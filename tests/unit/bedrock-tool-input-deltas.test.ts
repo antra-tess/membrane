@@ -150,4 +150,13 @@ describe('Bedrock tool input deltas', () => {
     expect(sent[0].tools).toHaveLength(1);
     expect(sent[0].tools[0]).toMatchObject({ name: 'say', eager_input_streaming: true });
   });
+
+  it('leaves the eager flag out for Sonnet 4.5, which refuses a request that carries it on Bedrock', async () => {
+    const tools = [{ name: 'say', description: 'zz', input_schema: { type: 'object' }, eager_input_streaming: true }];
+    for (const model of ['claude-sonnet-4-5-20250929', 'us.anthropic.claude-sonnet-4-5-20250929-v1:0']) {
+      const { adapter, sent } = scriptedBedrock([[start, ...text(0, 'zz'), ...end('end_turn')]]);
+      await adapter.stream({ model, messages: [{ role: 'user', content: 'zz go' }], maxTokens: 64, tools } as any, { onChunk: () => {} } as any);
+      expect(sent[0].tools).toEqual([{ name: 'say', description: 'zz', input_schema: { type: 'object' } }]);
+    }
+  });
 });

@@ -4,7 +4,8 @@
   with `emitToolInputDeltas` its argument fragments arrive as the model
   writes them instead of one finished parameter at a time. Off unless a tool
   asks. The other adapters build their own tool shape: they send no such
-  field and report no fragments. A tool defined mid-conversation
+  field and report no fragments. Bedrock leaves it out for Claude Sonnet 4.5,
+  which refuses it there. A tool defined mid-conversation
   (`defineTools`) is sent without it.
 - The Bedrock adapter reports a `tool_use` block's argument fragments
   (`onToolInputDelta`), so `emitToolInputDeltas` streams them there as it

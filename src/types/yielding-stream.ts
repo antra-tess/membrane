@@ -488,10 +488,12 @@ export interface YieldingStreamOptions {
    * with the `anthropic_beta` body field (`providerParams`).
    *
    * With it on, the API sends input unvalidated. Input that then doesn't
-   * parse ends an Anthropic stream with an 'error' event and no
-   * 'tool-calls', because the Anthropic SDK refuses it. On Bedrock it
-   * reaches 'tool-calls' as a call marked `unparseableInput`, with
-   * `input: {}`: check the marker before running such a call.
+   * parse reaches 'tool-calls' as a call marked `unparseableInput`, with
+   * `input: {}`: check the marker before running such a call. The exception
+   * is input that is malformed rather than cut short (a bad escape, a missing
+   * comma) on the Anthropic adapter: the Anthropic SDK refuses it, and the
+   * stream ends with an 'error' event and no 'tool-calls', the response's
+   * other calls included.
    *
    * Fragments arrive before the call is final, and they stand only if a
    * later 'tool-calls' event carries a call whose `id` is their `toolId`: a
