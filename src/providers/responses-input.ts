@@ -70,8 +70,8 @@ export function continuesEarlierResponse(params: Record<string, unknown> | undef
 /**
  * The input items for messages in normalized form, as the subscription
  * adapter sends them. A tool output whose call isn't in the input is left out
- * (callLessToolOutputs), and `onDropped` hears the block or item it came from,
- * unless it comes after a compaction item or `continuesEarlier` says the
+ * (callLessToolOutputs), and `onDropped` hears once of the block or item it
+ * came from, unless it comes after a compaction item or `continuesEarlier` says the
  * request continues an earlier response.
  */
 export function normalizeResponsesInput(
@@ -83,6 +83,12 @@ export function normalizeResponsesInput(
   // Where each output item came from, by position: the tool_result block it
   // was converted from, or the item handed in.
   const source: unknown[] = [];
+  // What converting an item already reported, so leaving it out doesn't again.
+  const reported = new Set<unknown>();
+  const report = (block?: unknown) => {
+    reported.add(block);
+    onDropped?.(block);
+  };
 
   for (const rawMessage of messages as unknown[]) {
     if (!isObject(rawMessage)) {
@@ -90,7 +96,7 @@ export function normalizeResponsesInput(
       continue;
     }
     if (rawMessage.type !== 'message' && rawMessage.role === undefined) {
-      const item = normalizeStandaloneItem(rawMessage, onDropped);
+      const item = normalizeStandaloneItem(rawMessage, report);
       source[output.length] = rawMessage;
       output.push(item);
       continue;
@@ -141,7 +147,7 @@ export function normalizeResponsesInput(
         output.push(normalizeStandaloneItem(rawBlock, onDropped));
       } else if (rawBlock.type === 'tool_result') {
         flush();
-        const item = normalizeStandaloneItem(rawBlock, onDropped);
+        const item = normalizeStandaloneItem(rawBlock, report);
         source[output.length] = rawBlock;
         output.push(item);
       } else if (rawBlock.type === 'redacted_thinking') {
@@ -160,7 +166,8 @@ export function normalizeResponsesInput(
   if (callLess.size === 0) return output as OpenAIResponsesInputItem[];
   return output.filter((item, index) => {
     if (!callLess.has(index)) return true;
-    onDropped?.(source[index] ?? item);
+    const from = source[index] ?? item;
+    if (!reported.has(from)) onDropped?.(from);
     return false;
   }) as OpenAIResponsesInputItem[];
 }
