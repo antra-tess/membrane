@@ -489,7 +489,8 @@ export interface YieldingStreamOptions {
    *
    * With it on, the API sends input unvalidated. Input that then doesn't
    * parse reaches 'tool-calls' as a call marked `unparseableInput`, with
-   * `input: {}`: check the marker before running such a call. The exception
+   * `input: {}`: check the marker before running such a call. (A response cut
+   * off at the output limit has no 'tool-calls' at all.) The exception
    * is input that is malformed rather than cut short (a bad escape, a missing
    * comma) on the Anthropic adapter: the Anthropic SDK refuses it, and the
    * stream ends with an 'error' event and no 'tool-calls', the response's
