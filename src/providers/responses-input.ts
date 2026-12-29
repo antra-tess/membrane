@@ -13,6 +13,14 @@ function isNormalizedPart(block: unknown): boolean {
 }
 
 /**
+ * The items whose encrypted history may hold a call. OpenAI's SDK types list
+ * only `compaction`; its Codex client also reads `compaction_summary`, as
+ * another name for it, and `context_compaction`. `compaction_trigger` only asks
+ * for a compaction, and holds no history.
+ */
+const COMPACTION_TYPES = ['compaction', 'compaction_summary', 'context_compaction'];
+
+/**
  * The positions in `items` of the tool outputs that aren't sent: each
  * `function_call_output` or `custom_tool_call_output` whose `call_id` no call
  * item in the input carries, before or after it. The Codex backend refuses a
@@ -23,9 +31,9 @@ function isNormalizedPart(block: unknown): boolean {
  * type, one without a `call_id` (the API's types allow null), one whose id a
  * call of any type carries, a second output for a call, every output where the
  * input holds an `item_reference`, which may stand for the call, and every
- * output after a `compaction` item, whose encrypted history may hold the call.
- * So after a compaction item an output whose call really is missing is sent
- * too. (`compaction_trigger` only asks for a compaction, and holds no history.)
+ * output after a compaction item (COMPACTION_TYPES), whose encrypted history
+ * may hold the call. So after a compaction item an output whose call really is
+ * missing is sent too.
  */
 export function callLessToolOutputs(items: readonly unknown[]): Set<number> {
   const called = new Set<unknown>();
@@ -34,7 +42,7 @@ export function callLessToolOutputs(items: readonly unknown[]): Set<number> {
   for (const [index, item] of items.entries()) {
     if (!isObject(item)) continue;
     if (isItemReference(item)) return new Set();
-    if (item.type === 'compaction') {
+    if (COMPACTION_TYPES.includes(asString(item.type))) {
       compacted = true;
     } else if (item.type === 'function_call_output' || item.type === 'custom_tool_call_output') {
       if (!compacted && typeof item.call_id === 'string' && item.call_id !== '') outputs.push([index, item.call_id]);

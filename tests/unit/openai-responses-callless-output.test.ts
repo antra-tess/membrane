@@ -243,6 +243,10 @@ describe('Responses: what the check can\'t judge is sent as given', () => {
     'on both sides, with one call_id': { given: [output('call_9'), compaction, output('call_9')], dropped: [0] },
     'before it, with the call after it': { given: [output('call_1'), compaction, called('call_1')], dropped: [] },
     'between two': { given: [output('call_7'), compaction, output('call_8'), compaction, output('call_9')], dropped: [0] },
+    'after a compaction_summary item': { given: [{ ...compaction, type: 'compaction_summary' }, output('call_8'), customOutput('call_9')], dropped: [] },
+    'before a compaction_summary item': { given: [output('call_9'), { ...compaction, type: 'compaction_summary' }], dropped: [0] },
+    'after a context_compaction item': { given: [{ ...compaction, type: 'context_compaction' }, output('call_8'), customOutput('call_9')], dropped: [] },
+    'before a context_compaction item': { given: [output('call_9'), { ...compaction, type: 'context_compaction' }], dropped: [0] },
     'before a compaction_trigger, which holds no history': { given: [output('call_9'), { type: 'compaction_trigger' }], dropped: [0] },
     'after a compaction_trigger, which holds no history': { given: [{ type: 'compaction_trigger' }, output('call_9')], dropped: [1] },
   };
