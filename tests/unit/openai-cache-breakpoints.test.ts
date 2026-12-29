@@ -97,6 +97,18 @@ describe('OpenAI cache breakpoints', () => {
     expect(markers).toHaveLength(2);
   });
 
+  it('keeps one receipt marker per mark when that item is marked already', async () => {
+    const nothing = { ...agent('', true), content: [{ type: 'thinking', thinking: 'x' }] };
+    const { markers } = await send([user('0'), user('a', true), nothing, user('b', true), agent('c'), user('d', true)]);
+    expect(markers).toHaveLength(4);
+  });
+
+  it('marks the last part with content when an empty one follows it', async () => {
+    const parts = [{ type: 'input_text', text: 'long' }, { type: 'input_text', text: '' }];
+    const { input } = await send([native([{ role: 'user', content: parts }], true), native([{ type: 'function_call_output', call_id: 'c', output: parts }], true)]);
+    for (const got of [input[0].content, input[1].output]) expect(got).toEqual([{ ...parts[0], prompt_cache_breakpoint: BP }, parts[1]]);
+  });
+
   it.each([['', 'a string'], [[{ type: 'input_text', text: '' }], 'a part']])('never marks an empty tool output (%j, %s)', async (output) => {
     const { input } = await send([user('a'), native([{ type: 'function_call_output', call_id: 'c', output }], true)]);
     expect(marked(input)).toEqual([0]);

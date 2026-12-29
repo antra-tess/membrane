@@ -284,12 +284,17 @@ function placeCacheBreakpoint(items: OpenAIResponsesInputItem[], index: number):
     const value = item[key];
     // To the cache, a string and a one-part array are the same prefix.
     const parts = typeof value === 'string' ? [{ type: 'input_text', text: value }] : value;
-    const last = Array.isArray(parts) ? parts.at(-1) as unknown : undefined;
-    if (!isObject(last) || !BREAKPOINT_PARTS.includes(asString(last.type))) continue;
+    if (!Array.isArray(parts)) continue;
     // One on an empty tool output turns caching off for the whole request, with no error.
-    if (last.type === 'input_text' && !last.text) continue;
-    if (!last.prompt_cache_breakpoint) {
-      items[i] = { ...item, [key]: [...(parts as unknown[]).slice(0, -1), { ...last, prompt_cache_breakpoint: { mode: 'explicit' } }] };
+    const holdsBreakpoint = (part: unknown) => isObject(part) && BREAKPOINT_PARTS.includes(asString(part.type))
+      && !(part.type === 'input_text' && !part.text);
+    let at = parts.length - 1;
+    while (at >= 0 && !holdsBreakpoint(parts[at])) at--;
+    if (at < 0) continue;
+    if (!parts[at].prompt_cache_breakpoint) {
+      const marked = [...parts];
+      marked[at] = { ...parts[at], prompt_cache_breakpoint: { mode: 'explicit' } };
+      items[i] = { ...item, [key]: marked };
     }
     return;
   }

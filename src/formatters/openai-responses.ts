@@ -107,8 +107,12 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       const message = messages[index]!;
       const onAltered = options.fidelity ? () => options.fidelity!.alter(index) : undefined;
       const markEnd = () => {
-        if (!message.cacheBreakpoint || options.promptCaching === false || items.length === 0) return;
-        items.push({ ...items.pop()!, cache_control: { type: 'ephemeral' } });
+        if (!message.cacheBreakpoint || options.promptCaching === false) return;
+        // A message that sent nothing falls back to an earlier item. Skipping one
+        // already marked keeps a marker per mark, which receipts are matched by.
+        let index = items.length - 1;
+        while (index >= 0 && items[index]!.cache_control) index--;
+        if (index >= 0) items[index] = { ...items[index]!, cache_control: { type: 'ephemeral' } };
       };
       const nativeItems = message.metadata?.[OPENAI_RESPONSES_ITEMS_METADATA_KEY];
       if (Array.isArray(nativeItems)) {
