@@ -17,8 +17,9 @@
     input it is handed as given.
   - With `previous_response_id` or `conversation` in `providerParams`, or an
     `item_reference` in the input, the call may lie outside the input, so every
-    output is sent. A caller that runs the formatter itself says so with the
-    new `BuildOptions.continuesEarlierResponse`.
+    output is sent. A `beforeRequest` hook that adds one of these params is too
+    late: the output is already left out. A caller that runs the formatter
+    itself says so with the new `BuildOptions.continuesEarlierResponse`.
   - An output after a compaction item (`compaction`, `compaction_summary` or
     `context_compaction`) is always sent, since the compacted history may hold
     its call. If the call really is missing, the request may still be refused,

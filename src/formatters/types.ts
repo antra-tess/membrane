@@ -124,8 +124,9 @@ export interface BuildOptions {
    * The request continues an earlier response or a stored conversation
    * (`previous_response_id` or `conversation` in the provider params), so a
    * tool output's call may lie there: the Responses formatter then leaves none
-   * out. Membrane sets it from the request's `providerParams`; a direct caller
-   * passes it itself. Off by default.
+   * out. Membrane sets it from the request's `providerParams`, before the
+   * `beforeRequest` hook runs, so a param that hook adds comes too late. A
+   * direct caller passes it itself. Off by default.
    */
   continuesEarlierResponse?: boolean;
 
@@ -184,7 +185,7 @@ export type NormalizeEvent =
       recoveredChars: number;
       reason: 'cycle_closed' | 'duplicate_in_cycle';
     }
-  /** The Responses formatter left out a tool output whose call isn't in the input, with no compaction item before it. */
+  /** The Responses formatter left out a tool output whose call isn't in the input, nor may lie elsewhere (OpenAIResponsesFormatter). */
   | { kind: 'orphan_tool_result_dropped'; toolUseId: string }
   | { kind: 'pending_in_flight'; toolUseId: string }
   | {

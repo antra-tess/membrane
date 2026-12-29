@@ -70,9 +70,9 @@ export function continuesEarlierResponse(params: Record<string, unknown> | undef
 /**
  * The input items for messages in normalized form, as the subscription
  * adapter sends them. A tool output whose call isn't in the input is left out
- * (callLessToolOutputs), and `onDropped` hears once of the block or item it
- * came from, unless it comes after a compaction item or `continuesEarlier` says the
- * request continues an earlier response.
+ * (callLessToolOutputs) unless `continuesEarlier` says the request continues
+ * an earlier response, and `onDropped` hears once of the block or item it came
+ * from.
  */
 export function normalizeResponsesInput(
   messages: ProviderRequest['messages'],

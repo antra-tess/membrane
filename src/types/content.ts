@@ -29,8 +29,9 @@ export interface TextContent {
    * Responses output item, or an Anthropic server-tool block). Formatters
    * for its own wire replay it verbatim, except a Responses function or custom
    * tool output whose call isn't in the input, which is left out unless a
-   * compaction item comes before it; other
-   * providers must ignore it. A
+   * compaction item comes before it, the input holds an `item_reference`, or
+   * the request continues an earlier response (`previous_response_id` or
+   * `conversation` in `providerParams`); other providers must ignore it. A
    * zero-width carrier (`text: ''` plus `rawItem`) has no normalized
    * equivalent. Membrane's build for an adapter that declares
    * `replaysAnthropicServerBlocks` (AnthropicAdapter) sends one holding an

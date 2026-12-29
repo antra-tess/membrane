@@ -87,7 +87,8 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * items in its place, and native items are never rewritten. A function or
  * custom tool output, native or converted, whose call isn't in the input is
  * left out, and its message reported altered (callLessToolOutputs), unless it
- * comes after a compaction item or the request continues an earlier response
+ * comes after a compaction item, the input holds an `item_reference`, or the
+ * request continues an earlier response
  * (`BuildOptions.continuesEarlierResponse`).
  *
  * A message's cacheBreakpoint goes as `cache_control` on a copy of the last item
