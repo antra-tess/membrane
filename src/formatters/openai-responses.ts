@@ -85,6 +85,10 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * type and id are one item, sent once; a block whose item differs under the
  * same key isn't carried. Everything else is converted to Responses input
  * items in its place, and native items are never rewritten.
+ *
+ * A message's cacheBreakpoint goes as `cache_control` on a copy of the last item
+ * up to its end. That isn't a Responses field: the adapter turns it into the
+ * breakpoint its API takes, or removes it.
  */
 export class OpenAIResponsesFormatter implements PrefillFormatter {
   readonly name = 'openai-responses';
@@ -102,10 +106,19 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
       const onAltered = options.fidelity ? () => options.fidelity!.alter(index) : undefined;
+      const markEnd = () => {
+        if (!message.cacheBreakpoint || options.promptCaching === false) return;
+        // A message that sent nothing falls back to an earlier item. Skipping one
+        // already marked keeps a marker per mark, which receipts are matched by.
+        let index = items.length - 1;
+        while (index >= 0 && items[index]!.cache_control) index--;
+        if (index >= 0) items[index] = { ...items[index]!, cache_control: { type: 'ephemeral' } };
+      };
       const nativeItems = message.metadata?.[OPENAI_RESPONSES_ITEMS_METADATA_KEY];
       if (Array.isArray(nativeItems)) {
         items.push(...nativeItems as NativeItem[]);
         hasImportedItems = true;
+        markEnd();
         continue;
       }
 
@@ -140,6 +153,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         }
       }
       flushPending();
+      markEnd();
     }
 
     // `instructions` is a request field apart from the input items, so sending

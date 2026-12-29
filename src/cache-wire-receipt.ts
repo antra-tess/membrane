@@ -84,8 +84,15 @@ function flattenWireBlocks(rawRequest: unknown): ReceiptUnit[] {
         return;
       }
       const record = message as Record<string, unknown>;
-      const content = (message as Record<string, unknown>).content;
-      if (Array.isArray(content) && content.length === 0 && record.output_config != null) {
+      const content = record.content;
+      if (record.cache_control || typeof record.type === 'string') {
+        // An OpenAI Responses item, which the formatter marks as a whole.
+        out.push({
+          identity: { surface: 'item', messageIndex, item: message },
+          marked: hasCacheControl(message),
+          estimatedChars: stableStringify(message).length,
+        });
+      } else if (Array.isArray(content) && content.length === 0 && record.output_config != null) {
         out.push({
           identity: { surface: 'message', messageIndex, role: record.role, output_config: record.output_config },
           marked: false,
