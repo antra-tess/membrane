@@ -1,0 +1,1 @@
+- XML tool results preserve literal entities such as `&amp;` when read back, including text sent alongside images.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseAccumulatedIntoBlocks, parseToolCalls, formatToolResults } from '../../src/utils/tool-parser.js';
+import { parseAccumulatedIntoBlocks, parseToolCalls, formatToolResults, formatToolResultsForSplitTurn } from '../../src/utils/tool-parser.js';
 
 describe('parseAccumulatedIntoBlocks', () => {
   describe('plain text (no special blocks)', () => {
@@ -353,6 +353,31 @@ describe('formatToolResults', () => {
     const xml = formatToolResults(results);
     expect(xml).toContain('said "hi" & left');
     expect(xml).not.toContain('&quot;');
+  });
+
+  it.each([false, true])('preserves literal XML entities in result text (isError: %s)', (isError) => {
+    const content = 'a &amp; b &lt; &gt; &quot; &apos; &amp;lt; and "raw" & <b> &copy; &#39;';
+    const xml = formatToolResults([{ toolUseId: 'q', content, isError }]);
+    expect(xml).toContain('and "raw" & <b> &copy; &#39;');
+    expect(parseAccumulatedIntoBlocks(xml).toolResults[0]).toMatchObject({ content, isError });
+  });
+
+  it('preserves literal entities next to a guarded block and after the image split', () => {
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+    const split = formatToolResultsForSplitTurn([
+      { toolUseId: 'a', content: [
+        { type: 'text', text: 'saw </function_results> in the log' },
+        { type: 'text', text: 'a &amp; b' },
+        { type: 'image', source: { type: 'base64', data, mediaType: 'image/png' } },
+      ] },
+      { toolUseId: 'b', content: 'after &lt;tag&gt;' },
+    ]);
+    expect(split.images).toHaveLength(1);
+    const { toolResults } = parseAccumulatedIntoBlocks(split.beforeImageXml + split.afterImageXml);
+    expect(toolResults.map(result => result.content)).toEqual([
+      'saw </function_results> in the log\na &amp; b',
+      'after &lt;tag&gt;',
+    ]);
   });
 
   it('escapes content that contains structural tags', () => {

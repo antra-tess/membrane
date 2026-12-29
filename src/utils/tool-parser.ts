@@ -499,8 +499,8 @@ function renderResultContentString(result: ToolResult): string {
  *
  * Errors render as <error>…</error> inside <function_results>. No
  * tool_use_id attributes on the wire (a Messages-API concept — the
- * store keeps the linkage on the blocks); content rides raw unless it
- * contains structural tags (then escaped).
+ * store keeps the linkage on the blocks). Escape structural tags and
+ * protect literal entities that the result parser would otherwise decode.
  */
 export function formatToolResults(results: ToolResult[]): string {
   const parts: string[] = ['<function_results>'];
@@ -527,7 +527,9 @@ export function formatToolResults(results: ToolResult[]): string {
 }
 
 function guardResultContent(s: string): string {
-  return STRUCTURAL_TAG_RE.test(s) ? escapeXml(s) : s;
+  if (STRUCTURAL_TAG_RE.test(s)) return escapeXml(s);
+  // Protect only references decoded by unescapeXml. Leave ordinary text and markup readable.
+  return s.replace(/&(?=(?:amp|lt|gt|quot|apos);)/g, '&amp;');
 }
 
 function resultOpenXml(result: ToolResult): string {
