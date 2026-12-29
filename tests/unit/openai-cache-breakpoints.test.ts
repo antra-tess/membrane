@@ -51,9 +51,9 @@ describe('OpenAI cache breakpoints', () => {
   });
 
   it('moves a marker off an assistant message to the item before it; the receipt keeps one marker per caller mark', async () => {
-    const { input, markers } = await send([user('question', true), agent('answer', true), agent('more', true), user('next', true)]);
+    const { input, markers } = await send([user('question'), agent('answer', true), agent('more', true), user('next', true)]);
     expect(marked(input)).toEqual([0, 3]);
-    expect(markers).toHaveLength(4);
+    expect(markers).toHaveLength(3);
   });
 
   it('marks a string tool output or string content as a one-part array', async () => {
@@ -91,9 +91,24 @@ describe('OpenAI cache breakpoints', () => {
     expect(markers).toEqual([]);
   });
 
-  it('hashes which call a tool output answers', async () => {
-    const hash = async (first: string, second: string) => (await send([result('found', false, first), result('absent', true, second)])).markers[0].prefixHash;
-    expect(await hash('a', 'b')).toBe(await hash('a', 'b'));
-    expect(await hash('a', 'b')).not.toBe(await hash('b', 'a'));
+  it('marks the item before a message that sends nothing', async () => {
+    const { input, markers } = await send([user('a'), { ...agent('', true), content: [{ type: 'thinking', thinking: 'x' }] }, user('b', true)]);
+    expect(marked(input)).toEqual([0, 1]);
+    expect(markers).toHaveLength(2);
+  });
+
+  it.each([['', 'a string'], [[{ type: 'input_text', text: '' }], 'a part']])('never marks an empty tool output (%j, %s)', async (output) => {
+    const { input } = await send([user('a'), native([{ type: 'function_call_output', call_id: 'c', output }], true)]);
+    expect(marked(input)).toEqual([0]);
+    expect(input[1].output).toEqual(output);
+  });
+
+  it.each([
+    ['the call a tool output answers', { type: 'function_call_output', call_id: 'a', output: [{ type: 'input_text', text: 'r' }] }, { call_id: 'b' }],
+    ['a reasoning item', { type: 'reasoning', summary: [], content: [], encrypted_content: 'a' }, { encrypted_content: 'b' }],
+  ])('hashes %s', async (_name, item, change) => {
+    const hash = async (first: object) => (await send([native([first]), user('end', true)])).markers[0].prefixHash;
+    expect(await hash(item)).toBe(await hash(item));
+    expect(await hash({ ...item, ...change })).not.toBe(await hash(item));
   });
 });

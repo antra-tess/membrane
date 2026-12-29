@@ -85,9 +85,8 @@ function flattenWireBlocks(rawRequest: unknown): ReceiptUnit[] {
       }
       const record = message as Record<string, unknown>;
       const content = record.content;
-      if (record.cache_control || content === undefined) {
-        // An OpenAI Responses item: the formatter marks the item itself, and a
-        // call, a tool output or a reasoning item has no `content`.
+      if (record.cache_control || typeof record.type === 'string') {
+        // An OpenAI Responses item, which the formatter marks as a whole.
         out.push({
           identity: { surface: 'item', messageIndex, item: message },
           marked: hasCacheControl(message),

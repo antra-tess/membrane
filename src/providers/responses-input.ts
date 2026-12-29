@@ -252,7 +252,12 @@ export function withoutCacheMarkers<T>(items: T[]): T[] {
   });
 }
 
-/** Turn the formatter's `cache_control` on an item into the API's `prompt_cache_breakpoint`. */
+/**
+ * Turn the formatter's `cache_control` on an item into the API's
+ * `prompt_cache_breakpoint`. The API writes the latest three of these and its
+ * own at the last message's end, so a fourth is written only where the two
+ * coincide: with unmarked messages after it, the earliest one isn't.
+ */
 export function withCacheBreakpoints(items: OpenAIResponsesInputItem[]): OpenAIResponsesInputItem[] {
   const out = withoutCacheMarkers(items);
   if (out === items) return items;
@@ -278,9 +283,11 @@ function placeCacheBreakpoint(items: OpenAIResponsesInputItem[], index: number):
     const key = isOutput ? 'output' : 'content';
     const value = item[key];
     // To the cache, a string and a one-part array are the same prefix.
-    const parts = typeof value === 'string' && value ? [{ type: 'input_text', text: value }] : value;
+    const parts = typeof value === 'string' ? [{ type: 'input_text', text: value }] : value;
     const last = Array.isArray(parts) ? parts.at(-1) as unknown : undefined;
     if (!isObject(last) || !BREAKPOINT_PARTS.includes(asString(last.type))) continue;
+    // One on an empty tool output turns caching off for the whole request, with no error.
+    if (last.type === 'input_text' && !last.text) continue;
     if (!last.prompt_cache_breakpoint) {
       items[i] = { ...item, [key]: [...(parts as unknown[]).slice(0, -1), { ...last, prompt_cache_breakpoint: { mode: 'explicit' } }] };
     }
