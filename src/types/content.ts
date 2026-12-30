@@ -218,10 +218,10 @@ export interface RedactedThinkingContent {
   data: string;
   /**
    * See {@link TextContent.rawItem}. The Responses adapter puts this, `itemId`
-   * and `outputIndex` on every block it makes, and any one of them marks the
-   * block as OpenAI's. If only this one is removed, OpenAI is sent an item
-   * without an id, built from `data`. A block with none of them is taken for
-   * Anthropic's.
+   * and `outputIndex` on every `redacted_thinking` block it makes, and any one
+   * of them marks the block as OpenAI's. If only this one is removed, OpenAI
+   * is sent an item without an id, built from `data`. A block with none of
+   * them is taken for Anthropic's.
    */
   rawItem?: unknown;
 }

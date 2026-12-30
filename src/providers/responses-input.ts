@@ -129,7 +129,7 @@ function normalizeStandaloneItem(item: JsonObject, onDropped?: (block?: unknown)
  * "Missing required parameter: 'input[N].summary'". */
 function reasoningInputItem(block: JsonObject): unknown {
   const raw = block.rawItem;
-  if (isObject(raw)) return raw;
+  if (isObject(raw) && typeof raw.type === 'string') return raw;
   return { type: 'reasoning', summary: [], encrypted_content: asString(block.data) };
 }
 

@@ -78,9 +78,9 @@ export function isUnsignedThinking(block: unknown): boolean {
  * turn may have to remove `rawItem`, and the other two stay.
  */
 export function isOpenAIRedactedThinking(block: unknown): boolean {
-  const value = block as { type?: unknown; rawItem?: unknown; itemId?: unknown; outputIndex?: unknown } | null | undefined;
+  const value = block as { type?: unknown; rawItem?: { type?: unknown } | null; itemId?: unknown; outputIndex?: unknown } | null | undefined;
   return value?.type === 'redacted_thinking' && (
-    (typeof value.rawItem === 'object' && value.rawItem !== null)
+    typeof value.rawItem?.type === 'string'
     || typeof value.itemId === 'string'
     || typeof value.outputIndex === 'number'
   );
