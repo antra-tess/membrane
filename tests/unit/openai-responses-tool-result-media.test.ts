@@ -68,7 +68,7 @@ async function send(
     if (event.type === 'usage' && event.round) round = event.round;
     if (event.type === 'error') throw event.error;
   }
-  const outputs = body.input.filter((item: any) => item.type === 'function_call_output').map((item: any) => item.output);
+  const outputs: Array<string | unknown[]> = body.input.filter((item: any) => item.type === 'function_call_output').map((item: any) => item.output);
   expect(round?.fidelity).toBe('established');
   return { body: JSON.stringify(body), outputs, altered: [...round!.altered.messages].sort().map((index) => index / 2 - 1) };
 }
