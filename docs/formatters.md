@@ -83,6 +83,8 @@ A prompt string may seed a parser through `assistantPrefill` without being an as
 
 The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
 
+A base64 PDF in a user message goes as an `input_file` part, named by the block's `filename` or `document.pdf`. Any other document goes as a note (`[Document: <type>, ~<n>KB, not shown to you]`), as does data labelled as a PDF with no PDF header. If the input would pass membrane's request byte cap (`MEMBRANE_MAX_REQUEST_BYTES`), the oldest PDFs become notes until it fits. A note counts as an alteration in the round report. In subscription mode the adapter sends every PDF in a message as a note (see `subscription-responses.md`).
+
 ## Prefill compatibility
 
 Some Anthropic models reject a Messages request whose final role is assistant. The original contribution measured this on 2026-08-25 for Sonnet 4.6, Opus 4.6/4.7/4.8, Sonnet 5, and Fable 5. The maintainer re-measured the table on 2026-09-14 and confirmed Opus 5 and Fable 5.1 as well. On 2026-10-19 Haiku 5.5 refused it too, with no thinking config and with an adaptive or an enabled one, and Sonnet 5.5 refused it with none. Haiku 4.5 and Sonnet 4.5 accepted prefill; Haiku 4.5 also accepted prefill with thinking enabled. Mythos entries in the table remain labelled family inferences rather than new measurements. These live observations belong to the original contribution, the maintainer review and the 2026-10-19 measurement; the correction's tests use mocked transports.

@@ -18,6 +18,7 @@ import { responsesToolOutput } from '../providers/responses-input.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
+import { fitInlinePdfs, responsesDocumentPart } from '../utils/document-media.js';
 
 export const OPENAI_RESPONSES_ITEMS_METADATA_KEY = 'openaiResponsesItems';
 
@@ -86,6 +87,10 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * same key isn't carried. Everything else is converted to Responses input
  * items in its place, and native items are never rewritten.
  *
+ * A PDF in a user message goes as an `input_file` part, and any other document
+ * as a note. The adapter turns the part into the note for the ChatGPT
+ * subscription endpoint.
+ *
  * A message's cacheBreakpoint goes as `cache_control` on a copy of the last item
  * up to its end. That isn't a Responses field: the adapter turns it into the
  * breakpoint its API takes, or removes it.
@@ -100,6 +105,8 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
 
   buildMessages(messages: NormalizedMessage[], options: BuildOptions): BuildResult {
     messages = convertMcpMedia(messages);
+    // The content arrays built here, which may be changed; a native item's may not.
+    const builtContents: unknown[][] = [];
     const items: NativeItem[] = [];
     let hasImportedItems = false;
 
@@ -122,6 +129,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         continue;
       }
 
+      const firstBuilt = items.length;
       const seenRawItems = new Map<string, NativeItem>();
       let pendingParts: ContentBlock[] = [];
       const flushPending = () => {
@@ -154,6 +162,13 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       }
       flushPending();
       markEnd();
+      // An adapter's report about a file is attributed to its message.
+      const nativeContents = new Set([...seenRawItems.values()].map((item) => item.content));
+      for (const { content } of items.slice(firstBuilt)) {
+        if (!Array.isArray(content) || nativeContents.has(content)) continue;
+        builtContents.push(content);
+        for (const part of content) if (part.type === 'input_file') options.fidelity?.own(part, index);
+      }
     }
 
     // `instructions` is a request field apart from the input items, so sending
@@ -163,6 +178,8 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         (item.type === 'message' || item.type === undefined) &&
         ((item as { role?: unknown }).role === 'developer' ||
           (item as { role?: unknown }).role === 'system'));
+
+    fitInlinePdfs(items, builtContents, (part) => options.fidelity?.alterBlock(part));
 
     return {
       messages: items as unknown as BuildResult['messages'],
@@ -242,6 +259,10 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       } else if (block.type === 'redacted_thinking') {
         flushMessage();
         out.push({ type: 'reasoning', encrypted_content: block.data, summary: [] });
+      } else if (block.type === 'document' && !isAssistant) {
+        const part = responsesDocumentPart(block);
+        messageParts.push(part);
+        if (part.type !== 'input_file') onAltered?.();
       } else {
         onAltered?.();
       }

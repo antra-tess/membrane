@@ -55,6 +55,12 @@ guard. Decorators must forward `requiresNativeResponsesInput` and
 terminal-event validation, nested SSE error classification, and multiline SSE
 parsing. Nonempty terminal output takes precedence over accumulated stream items.
 
+It isn't known whether this endpoint accepts an `input_file` part, so
+subscription mode sends a document in a user message as a short note. It does
+the same with a native `input_file` in a message that holds a PDF as a base64
+`data:` URL. Any other native `input_file`, one in a tool output included, goes
+as given.
+
 Both modes declare cache-inclusive provider usage. Direct adapter callers see
 OpenAI's inclusive `inputTokens`; Membrane converts that to disjoint fresh and
 cached buckets exactly once. Applications migrating from CH's old direct adapter

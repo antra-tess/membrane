@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { nativeInputForRequest, normalizeResponsesInput, takesCacheBreakpoints, withCacheBreakpoints, withoutCacheMarkers } from './responses-input.js';
 import { blockHandedIn, convertMcpMedia } from '../utils/mcp-media.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
+import { withoutInlinePdfs } from '../utils/document-media.js';
 import { fetchWithCredentials, type CredentialResolver } from './credentials.js';
 import { assertMessagePrefillSupported } from './request-capabilities.js';
 
@@ -179,8 +180,8 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
   readonly name: string = 'openai-responses-api';
   /**
    * Carries native input items verbatim, and reports what it can't: what
-   * subscription-mode normalization leaves out or changes, and, in either
-   * mode, a native input_image whose data: URL holds no image the API
+   * subscription-mode normalization leaves out or changes (a PDF goes as a
+   * note there), and, in either mode, a native input_image whose data: URL holds no image the API
    * accepts, which goes as the placeholder.
    */
   readonly reportsContentAlterations = true;
@@ -483,6 +484,9 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     responsesRequest.store = false;
     responsesRequest.include = this.mergeEncryptedReasoningInclude(responsesRequest.include);
     if (this.subscription) {
+      // It isn't known whether this backend takes an input_file, and one it
+      // refused would fail every later request with the file in its history.
+      responsesRequest.input = withoutInlinePdfs(responsesRequest.input, onContentAltered);
       for (const key of ['temperature', 'top_p', 'top_k', 'max_output_tokens', 'max_tokens', 'max_completion_tokens']) {
         delete responsesRequest[key];
       }

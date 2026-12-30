@@ -892,7 +892,7 @@ const INLINE_DATA_LABELS: ReadonlyMap<unknown, string> = new Map([
   ['video', 'Video'],
 ]);
 
-function inlineDataPlaceholder(part: Record<string, unknown>): string | undefined {
+export function inlineDataPlaceholder(part: Record<string, unknown>): string | undefined {
   const label = INLINE_DATA_LABELS.get(part.type);
   if (label === undefined) return undefined;
   const source = part.source as Record<string, unknown> | null | undefined;
