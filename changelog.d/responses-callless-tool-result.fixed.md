@@ -9,13 +9,13 @@
     round report, and `hooks.onNormalize` hears a new `NormalizeEvent` kind,
     `orphan_tool_result_dropped`.
   - A `cacheBreakpoint` on a message whose output is left out marks the last
-    item sent before it that isn't marked yet, as for a message that sends
-    nothing. If there is none, nothing is marked, and the cache receipt has one
-    marker fewer.
+    item sent up to the end of that message that isn't marked yet, as for a
+    message that sends nothing. If there is none, nothing is marked, and the
+    cache receipt has one marker fewer.
   - `OpenAIResponsesAPIAdapter` in subscription mode does the same for messages
     a host hands it in normalized form, and reports each output through
     `onContentAltered`. With an API key, the adapter still sends the native
-    input it is handed as given.
+    input it is handed without this check.
   - With `previous_response_id` or `conversation` in `providerParams`, or an
     `item_reference` in the input, the call may lie outside the input, so every
     output is sent. A `beforeRequest` hook that adds one of these params is too
