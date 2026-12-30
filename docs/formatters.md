@@ -83,7 +83,9 @@ A prompt string may seed a parser through `assistantPrefill` without being an as
 
 The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
 
-A document block in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts; set it in the adapter's config to `true` for another endpoint that takes files, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Native `input_file` parts go as given.
+A document block in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts; set it in the adapter's config to `true` for another endpoint that takes files, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Neither this setting nor the limits below change native items: their `input_file` parts go as given.
+
+This starts with a document block that reaches the formatter. A host that turns a channel attachment into text first sends only that text.
 
 A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. Newer PDFs are placed first, without changing message order, so an older one can become a note as the conversation grows.
 
@@ -93,7 +95,7 @@ A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or
 Two things aren't checked:
 
 - **Context size.** PDFs in the history go with every request and use input tokens. A byte limit can exclude large files but can't guarantee that even a small PDF fits the model's window.
-- **Damaged files.** Membrane checks the `%PDF-` prefix, not readability. A damaged or password-protected PDF may fail on every replay.
+- **Whether the API can read it.** Membrane checks the `%PDF-` prefix, not readability or the model. A damaged or password-protected PDF may fail on every replay, and so may any PDF on a model without image input.
 
 ## Prefill compatibility
 
