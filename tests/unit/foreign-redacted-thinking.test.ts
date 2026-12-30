@@ -21,6 +21,12 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const ITEM = { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'openai-cipher' };
 const OPENAI = { type: 'redacted_thinking', data: 'openai-cipher', itemId: 'rs_1', outputIndex: 0, rawItem: ITEM } as unknown as ContentBlock;
+/** OpenAI's after an application edited its turn: context-manager takes `rawItem` off, which holds a stale id. */
+const RELEASED = { type: 'redacted_thinking', data: 'openai-cipher', itemId: 'rs_1', outputIndex: 0 } as unknown as ContentBlock;
+const REBUILT = { type: 'reasoning', encrypted_content: 'openai-cipher', summary: [] };
+/** connectome-host's Codex import stores a compaction item this way. */
+const COMPACTION = { type: 'compaction', id: 'cmp_1', encrypted_content: 'compact-cipher' };
+const IMPORTED = { type: 'redacted_thinking', data: 'compact-cipher', rawItem: COMPACTION } as unknown as ContentBlock;
 const ANTHROPIC = { type: 'redacted_thinking', data: 'anthropic-cipher' } as ContentBlock;
 const text = (t: string): ContentBlock => ({ type: 'text', text: t });
 const CALL: ContentBlock = { type: 'tool_use', id: 'call_1', name: 'get_time', input: {} };
@@ -65,7 +71,7 @@ async function call(adapter: ProviderAdapter, formatter: PrefillFormatter, answe
 }
 
 async function run(adapter: ProviderAdapter, formatter: PrefillFormatter, messages: NormalizedMessage[]) {
-  const request: NormalizedRequest = { messages, config: { model: 'claude-haiku-4-5', maxTokens: 64 }, toolMode: 'native' };
+  const request: NormalizedRequest = { messages, config: { model: adapter instanceof AnthropicAdapter ? 'claude-haiku-4-5' : 'gpt-5.4', maxTokens: 64 }, toolMode: 'native' };
   const stream = new Membrane(adapter, { formatter }).streamYielding(request);
   let round: RoundReport | undefined;
   let content: ContentBlock[] = [];
@@ -105,6 +111,27 @@ describe('a stored conversation that changes provider', () => {
     expect(round).toMatchObject({ altered: { messages: [1], injected: [] }, fidelity: 'established' });
   });
 
+  it('from OpenAI to Anthropic leaves out reasoning whose `rawItem` an edit removed', async () => {
+    const first = await call(responses(), new OpenAIResponsesFormatter(), OPENAI_REPLY, [user(text('hi'))]);
+    const edited = first.content.map(({ rawItem: _released, ...block }: any) => block);
+    expect(edited[0]).toEqual(RELEASED);
+
+    const { body, round } = await call(anthropic(), new NativeFormatter(), ANTHROPIC_REPLY, stored(edited));
+    expect(body.messages[1].content).toEqual([text('from GPT')]);
+    expect(round!.altered.messages).toEqual([1]);
+  });
+
+  it.each([
+    ['API key, Responses formatter', responses, () => new OpenAIResponsesFormatter()],
+    ['subscription, Responses formatter', subscription, () => new OpenAIResponsesFormatter()],
+    ['subscription, native formatter', subscription, () => new NativeFormatter()],
+  ] as const)('staying on OpenAI still sends reasoning whose `rawItem` an edit removed (%s)', async (_name, adapter, formatter) => {
+    const { body, round } = await call(adapter(), formatter(), OPENAI_REPLY, stored([RELEASED, text('from GPT, cut')]));
+    expect(body.input.map((item: any) => item.type)).toEqual(['message', 'reasoning', 'message', 'message']);
+    expect(body.input[1]).toEqual(REBUILT);
+    expect(round!.altered.messages).toEqual([]);
+  });
+
   it('and back again: each provider still gets its own reasoning', async () => {
     const history = [user(text('u0')), reply(OPENAI, text('a1')), user(text('u2')), reply(ANTHROPIC, text('a3')), user(text('u4'))];
 
@@ -128,12 +155,16 @@ describe.each([
     messages: [{ role: 'user', content: [text('hi')] }, { role: 'assistant', content }, { role: 'user', content: [text('again')] }],
   });
 
-  it('is left out and reported, Anthropic\'s own kept', () => {
+  it.each([
+    ['as the adapter made it', OPENAI],
+    ['with its `rawItem` removed', RELEASED],
+    ['an imported compaction', IMPORTED],
+  ])('is left out and reported, Anthropic\'s own kept (%s)', (_shape, theirs) => {
     const heard: unknown[] = [];
-    const built = build(history(OPENAI, ANTHROPIC, text('hello')), (block) => heard.push(block));
+    const built = build(history(theirs, ANTHROPIC, text('hello')), (block) => heard.push(block));
     expect(built.messages[1].content).toEqual([ANTHROPIC, text('hello')]);
     expect(heard).toHaveLength(1);
-    expect(heard[0]).toBe(OPENAI);
+    expect(heard[0]).toBe(theirs);
   });
 
   it('before a tool_use leaves the call first in its turn', () => {
@@ -155,13 +186,13 @@ describe.each([
 });
 
 it('toAnthropicContent leaves OpenAI\'s reasoning out and keeps Anthropic\'s', () => {
-  expect(toAnthropicContent([OPENAI, ANTHROPIC, text('hello')])).toEqual([ANTHROPIC, text('hello')]);
+  expect(toAnthropicContent([OPENAI, RELEASED, IMPORTED, ANTHROPIC, text('hello')])).toEqual([ANTHROPIC, text('hello')]);
 });
 
-it('a system change isn\'t placed before a turn that held only OpenAI\'s reasoning', async () => {
+it.each([['as made', OPENAI], ['with its `rawItem` removed', RELEASED]])('a system change isn\'t placed before a turn that held only OpenAI\'s reasoning (%s)', async (_shape, theirs) => {
   const change: NormalizedMessage = { participant: 'System', content: [{ type: 'system_change', addSystem: ['s'] } as ContentBlock] };
   const { body } = await call(anthropic(), new NativeFormatter(), ANTHROPIC_REPLY,
-    [user(text('u0')), change, reply(OPENAI), user(text('u2')), reply(text('a3')), user(text('u4'))]);
+    [user(text('u0')), change, reply(theirs), user(text('u2')), reply(text('a3')), user(text('u4'))]);
   expect(body.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'user', 'system', 'assistant', 'user']);
 });
 
@@ -187,6 +218,7 @@ describe('OpenAIResponsesFormatter, Anthropic\'s reasoning in an assistant turn'
     expect(build(OPENAI, CALL)).toEqual({
       turn: [ITEM, { type: 'function_call', call_id: 'call_1', name: 'get_time', arguments: '{}' }], altered: [],
     });
+    expect(build(IMPORTED, text('hello')).turn[0]).toEqual(COMPACTION);
   });
 });
 
@@ -203,8 +235,8 @@ describe('normalizeResponsesInput, Anthropic\'s reasoning', () => {
   });
 
   it('given as an item of its own is left out and reported, OpenAI\'s sent as its item', () => {
-    const { input, heard } = build([ANTHROPIC, OPENAI, { role: 'assistant', content: [OPENAI] }]);
-    expect(input).toEqual([ITEM, ITEM]);
+    const { input, heard } = build([ANTHROPIC, OPENAI, RELEASED, { role: 'assistant', content: [OPENAI, RELEASED, IMPORTED] }]);
+    expect(input).toEqual([ITEM, REBUILT, ITEM, REBUILT, COMPACTION]);
     expect(heard).toEqual([ANTHROPIC]);
   });
 });

@@ -3,7 +3,7 @@ import { sanitizeToolName } from '../utils/tool-names.js';
 import { systemChangeRefusedError, unsupportedError } from '../types/errors.js';
 import { isSystemChangeContent } from '../types/content.js';
 import { hasNonEmptyText } from '../utils/empty-text.js';
-import { isResponsesReasoning, isUnsignedThinking } from '../utils/thinking-carriers.js';
+import { isOpenAIRedactedThinking, isUnsignedThinking } from '../utils/thinking-carriers.js';
 
 import type {
   NormalizedMessage,
@@ -465,7 +465,7 @@ export class NativeFormatter implements PrefillFormatter {
   ): ProviderMessage[] {
     type Block = { type?: string; text?: unknown };
     const survives = (block: Block): boolean =>
-      (block.type !== 'text' || hasNonEmptyText(block.text)) && !isUnsignedThinking(block) && !isResponsesReasoning(block);
+      (block.type !== 'text' || hasNonEmptyText(block.text)) && !isUnsignedThinking(block) && !isOpenAIRedactedThinking(block);
     const efforts = changes.filter((change) => change.effort !== undefined);
     const others = changes.filter((change) => change.effort === undefined);
     let seen = false;
@@ -704,8 +704,8 @@ export class NativeFormatter implements PrefillFormatter {
             : {}),
         });
       } else if (block.type === 'redacted_thinking') {
-        // A redacted_thinking block's encrypted `data` goes back as it is, its
-        // `rawItem` with it, which tells the adapter whose it is (isResponsesReasoning).
+        // A redacted_thinking block goes back as it is, with the fields that
+        // tell the adapter whose it is (isOpenAIRedactedThinking).
         result.push({ ...(block as unknown as Record<string, unknown>) });
       } else if (block.type === 'document') {
         hasUnsupportedMedia = true;

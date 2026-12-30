@@ -17,6 +17,7 @@ import { responsesToolOutput } from '../providers/responses-input.js';
 
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
+import { isOpenAIRedactedThinking } from '../utils/thinking-carriers.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 
 export const OPENAI_RESPONSES_ITEMS_METADATA_KEY = 'openaiResponsesItems';
@@ -239,9 +240,11 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
           call_id: block.toolUseId,
           output,
         });
+      } else if (block.type === 'redacted_thinking' && isOpenAIRedactedThinking(block)) {
+        flushMessage();
+        out.push({ type: 'reasoning', encrypted_content: block.data, summary: [] });
       } else {
-        // A redacted_thinking block here has no `rawItem`, so it isn't known to
-        // be OpenAI's, which refuses a request over another provider's (#193).
+        // OpenAI refuses a request holding Anthropic's redacted_thinking (#193).
         onAltered?.();
       }
     }

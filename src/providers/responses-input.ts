@@ -1,6 +1,6 @@
 import type { ProviderRequest } from '../types/index.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
-import { isReasoningWithoutItem } from '../utils/thinking-carriers.js';
+import { isUnmarkedRedactedThinking } from '../utils/thinking-carriers.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 import type { OpenAIResponsesInputItem } from './openai-responses-api.js';
 
@@ -24,7 +24,7 @@ export function normalizeResponsesInput(
       output.push(rawMessage);
       continue;
     }
-    if (isReasoningWithoutItem(rawMessage)) {
+    if (isUnmarkedRedactedThinking(rawMessage)) {
       onDropped?.(rawMessage);
       continue;
     }
@@ -61,7 +61,7 @@ export function normalizeResponsesInput(
         onDropped?.();
         continue;
       }
-      if (carriesAnthropicServerBlock(rawBlock) || isReasoningWithoutItem(rawBlock)) {
+      if (carriesAnthropicServerBlock(rawBlock) || isUnmarkedRedactedThinking(rawBlock)) {
         onDropped?.(rawBlock);
         continue;
       }
@@ -81,7 +81,7 @@ export function normalizeResponsesInput(
         output.push(normalizeStandaloneItem(rawBlock, onDropped));
       } else if (rawBlock.type === 'redacted_thinking') {
         flush();
-        output.push(rawBlock.rawItem);
+        output.push(reasoningInputItem(rawBlock));
       } else {
         const part = nativePart(rawBlock);
         if (part !== rawBlock) onDropped?.(rawBlock);
@@ -115,13 +115,22 @@ function normalizeStandaloneItem(item: JsonObject, onDropped?: (block?: unknown)
     };
   }
   if (item.type === 'redacted_thinking') {
-    return item.rawItem;
+    return reasoningInputItem(item);
   }
   if (item.type === 'function_call_output' && Array.isArray(item.output)) {
     const output = nativeParts(item.output, onDropped);
     return output === item.output ? item : { ...item, output };
   }
   return item;
+}
+
+/** `summary` is a required field on a Responses reasoning input item (an
+ * empty array means no summaries); omitting it 400s with
+ * "Missing required parameter: 'input[N].summary'". */
+function reasoningInputItem(block: JsonObject): unknown {
+  const raw = block.rawItem;
+  if (isObject(raw)) return raw;
+  return { type: 'reasoning', summary: [], encrypted_content: asString(block.data) };
 }
 
 /**

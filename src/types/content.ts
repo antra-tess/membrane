@@ -47,9 +47,6 @@ export interface TextContent {
    * change won't reach the provider, and round reports count the block as
    * carried when its item is. A path that leaves out a
    * zero-width carrier reports its message altered.
-   *
-   * On a `redacted_thinking` block it also says which provider made the block:
-   * see {@link RedactedThinkingContent.rawItem}.
    */
   rawItem?: unknown;
 }
@@ -220,12 +217,11 @@ export interface RedactedThinkingContent {
    */
   data: string;
   /**
-   * On OpenAI's, the Responses reasoning item (`type: 'reasoning'`) it was
-   * read from; Anthropic's has none. This is how the two are told apart, so
-   * store it with the block, and to remove the reasoning remove the whole
-   * block: one kept without its item is taken for Anthropic's, isn't sent to
-   * OpenAI, and is refused by Anthropic. See also
-   * {@link TextContent.rawItem}.
+   * See {@link TextContent.rawItem}. The Responses adapter puts this, `itemId`
+   * and `outputIndex` on every block it makes, and any one of them marks the
+   * block as OpenAI's. If only this one is removed, OpenAI is sent an item
+   * without an id, built from `data`. A block with none of them is taken for
+   * Anthropic's.
    */
   rawItem?: unknown;
 }

@@ -6,7 +6,7 @@ import { stripEmptyTextBlocks, stripEmptyTextAfterPassthrough } from '../utils/e
 import { anthropicServerBlockFor, isAnthropicServerBlock, unpairedServerBlocks, type AnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 import { imageForRequest, urlImageForRequest, assertWithinByteBudget, shedImagesToFitByteBudget } from '../utils/image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from '../utils/mcp-media.js';
-import { isResponsesReasoning, isUnsignedThinking } from '../utils/thinking-carriers.js';
+import { isOpenAIRedactedThinking, isUnsignedThinking } from '../utils/thinking-carriers.js';
 import { anthropicToolResultContent, anthropicWireMessages, blockBuiltFrom } from '../utils/anthropic-wire-blocks.js';
 import type {
   ProviderAdapter,
@@ -1246,7 +1246,7 @@ function anthropicUrlImage(url: string): Anthropic.ImageBlockParam | Anthropic.T
  * document that doesn't convert, with no source after that, is left out, and
  * so is an image with no source object that isn't MCP's form, with neither
  * `data` nor `mimeType`. A thinking block with no signature is left out too,
- * and so is OpenAI's encrypted reasoning (isResponsesReasoning).
+ * and so is OpenAI's encrypted reasoning (isOpenAIRedactedThinking).
  * A `tool_result`'s content carries text and images only, an error result's
  * text only, with an image there going as a note, and an error result with
  * nothing to send carries a note.
@@ -1338,7 +1338,7 @@ export function toAnthropicContent(
 
       case 'redacted_thinking':
         // The API refuses reasoning another provider encrypted.
-        if (isResponsesReasoning(block)) break;
+        if (isOpenAIRedactedThinking(block)) break;
         // Round-trip verbatim — `data` is the encrypted reasoning payload;
         // the API rejects/ignores the block without it.
         result.push({

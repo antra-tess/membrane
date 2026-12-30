@@ -70,20 +70,25 @@ export function isUnsignedThinking(block: unknown): boolean {
 }
 
 /**
- * A `redacted_thinking` block's `data` can be read only by the provider that
- * made it, and Anthropic and OpenAI each refuse a request holding the other's
- * (antra-tess/membrane#193). OpenAI's is told apart by its `rawItem`, the
- * Responses reasoning item it was read from, which the Responses adapter puts
- * on every one it makes; Anthropic's has none.
+ * Whether a `redacted_thinking` block is known to be OpenAI's. Only the
+ * provider that made one can read its `data`, and Anthropic and OpenAI each
+ * refuse a request holding the other's (antra-tess/membrane#193). The Responses
+ * adapter puts `rawItem`, `itemId` and `outputIndex` on every one it makes, and
+ * Anthropic's has none of them. Any one is enough: an application that edits a
+ * turn may have to remove `rawItem`, and the other two stay.
  */
-export function isResponsesReasoning(block: unknown): boolean {
-  const value = block as { type?: unknown; rawItem?: { type?: unknown } | null } | null | undefined;
-  return value?.type === 'redacted_thinking' && value.rawItem?.type === 'reasoning';
+export function isOpenAIRedactedThinking(block: unknown): boolean {
+  const value = block as { type?: unknown; rawItem?: unknown; itemId?: unknown; outputIndex?: unknown } | null | undefined;
+  return value?.type === 'redacted_thinking' && (
+    (typeof value.rawItem === 'object' && value.rawItem !== null)
+    || typeof value.itemId === 'string'
+    || typeof value.outputIndex === 'number'
+  );
 }
 
-/** A `redacted_thinking` block that isn't known to be OpenAI's, so it isn't sent there. */
-export function isReasoningWithoutItem(block: unknown): boolean {
-  return (block as { type?: unknown } | null | undefined)?.type === 'redacted_thinking' && !isResponsesReasoning(block);
+/** A `redacted_thinking` block with no sign that it's OpenAI's, as Anthropic's are. */
+export function isUnmarkedRedactedThinking(block: unknown): boolean {
+  return (block as { type?: unknown } | null | undefined)?.type === 'redacted_thinking' && !isOpenAIRedactedThinking(block);
 }
 
 export function thinkingCarrierKey(block: ContentBlock): string {

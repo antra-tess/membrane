@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Membrane, OpenAIResponsesFormatter } from '../../src/index.js';
-import type { ProviderRequest } from '../../src/index.js';
+import type { ContentBlock, ProviderRequest } from '../../src/index.js';
 import { OpenAIResponsesAPIAdapter, type CredentialResolver } from '../../src/index.js';
 
 const originalFetch = globalThis.fetch;
@@ -421,7 +421,7 @@ describe('subscription transport contracts', () => {
     await expect(adapter.complete(request(), { timeoutMs: 10 })).rejects.toMatchObject({ type: 'timeout' });
   });
 
-  test('preserves native replay metadata and sends a normalized reasoning block as its item', async () => {
+  test('preserves native replay metadata and reconstructs normalized encrypted reasoning', async () => {
     let input: unknown;
     globalThis.fetch = async (_url, init) => { input = JSON.parse(String(init?.body)).input; return completedResponse(); };
     const native = [
@@ -430,10 +430,9 @@ describe('subscription transport contracts', () => {
       { type: 'reasoning', id: 'r1', summary: [], encrypted_content: 'cipher' },
       { type: 'compaction', id: 'c1', encrypted_content: 'compact' },
     ];
-    const other = { type: 'reasoning', id: 'r2', summary: [], encrypted_content: 'other' };
     const adapter = new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: () => ({ token: 't' }) });
-    await adapter.complete({ ...request(), messages: [...native, { role: 'assistant', content: [{ type: 'redacted_thinking', data: 'other', rawItem: other }] }] });
-    expect(input).toEqual([...native, other]);
+    await adapter.complete({ ...request(), messages: [...native, { role: 'assistant', content: [{ type: 'redacted_thinking', data: 'other', itemId: 'r2', outputIndex: 0 }] }] });
+    expect(input).toEqual([...native, { type: 'reasoning', summary: [], encrypted_content: 'other' }]);
   });
 
   test('parses chunk-split multiline SSE, no-space data fields, CRLF, and EOF tails', async () => {
@@ -504,25 +503,26 @@ test('does not retry a static API key', async () => {
   expect(calls).toBe(1);
 });
 
-test('replays historical encrypted reasoning through the formatter as its item', async () => {
+test('replays historical encrypted reasoning through the formatter with a required summary', async () => {
   let input: unknown;
   globalThis.fetch = async (_url, init) => {
     input = JSON.parse(String(init?.body)).input;
     return completedResponse();
   };
-  const historic = { type: 'reasoning', id: 'rs_1', encrypted_content: 'historic-cipher', summary: [] };
   const membrane = new Membrane(new OpenAIResponsesAPIAdapter({
     mode: 'subscription', credentials: () => ({ token: 'fixture' }),
   }), { formatter: new OpenAIResponsesFormatter(), assistantParticipant: 'assistant' });
   await membrane.complete({
     messages: [
       { participant: 'user', content: [{ type: 'text', text: 'Continue' }] },
-      { participant: 'assistant', content: [{ type: 'redacted_thinking', data: 'historic-cipher', rawItem: historic }] },
+      { participant: 'assistant', content: [{ type: 'redacted_thinking', data: 'historic-cipher', itemId: 'rs_1', outputIndex: 0 } as ContentBlock] },
       { participant: 'user', content: [{ type: 'text', text: 'What next?' }] },
     ],
     config: { model: 'gpt-5.4', maxTokens: 64 },
   });
-  expect(input).toEqual(expect.arrayContaining([historic]));
+  expect(input).toEqual(expect.arrayContaining([
+    { type: 'reasoning', encrypted_content: 'historic-cipher', summary: [] },
+  ]));
 });
 
 for (const lane of ['complete', 'stream'] as const) {
