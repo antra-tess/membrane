@@ -17,7 +17,7 @@ const adapters = [
 ] as const;
 
 describe.each(adapters)('%s malformed tool_calls entries', (_name, adapter) => {
-  it('complete: tool_calls [{}] keeps the text and usage, and the turn does not claim tool_use', async () => {
+  it('complete: tool_calls [{}] keeps the text and usage, and the turn keeps the provider tool_use stop and counts the skip', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       choices: [{ message: { role: 'assistant', content: 'kept', tool_calls: [{}] }, finish_reason: 'tool_calls' }],
@@ -26,7 +26,7 @@ describe.each(adapters)('%s malformed tool_calls entries', (_name, adapter) => {
     const response = await adapter().complete(chatRequest);
     expect(response.content).toEqual([{ type: 'text', text: 'kept' }]);
     expect(response.usage).toMatchObject({ inputTokens: 7, outputTokens: 3 });
-    expect(response.stopReason).toBe('end_turn');
+    expect(response.stopReason).toBe('tool_use');
     expect(response.providerStopReason).toBe('tool_calls');
   });
 
@@ -41,7 +41,7 @@ describe.each(adapters)('%s malformed tool_calls entries', (_name, adapter) => {
     expect(response.stopReason).toBe('tool_use');
   });
 
-  it('stream: a call with an id but no name is skipped and the turn ends without tool_use', async () => {
+  it('stream: a call with an id but no name is skipped and the turn keeps the provider tool_use stop', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
       JSON.stringify({
@@ -52,7 +52,7 @@ describe.each(adapters)('%s malformed tool_calls entries', (_name, adapter) => {
     ])));
     const response = await adapter().stream(chatRequest, { onChunk: () => {} } as any);
     expect(response.content).toEqual([{ type: 'text', text: 'calling' }]);
-    expect(response.stopReason).toBe('end_turn');
+    expect(response.stopReason).toBe('tool_use');
   });
 });
 

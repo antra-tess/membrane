@@ -543,6 +543,14 @@ export interface ProviderResponse {
    */
   inputTransformations?: ProviderInputTransformation[];
   
+  /**
+   * How many of the response's tool-call entries the adapter skipped as
+   * malformed (no non-empty string function name), so they are not in
+   * `content`. Absent when none were. membrane reports a nonzero count as a
+   * `tool_calls_skipped` entry in `details.anomalies`.
+   */
+  skippedToolCalls?: number;
+
   /** Model that actually ran */
   model: string;
 

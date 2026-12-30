@@ -265,7 +265,37 @@ export interface ToolUseWithEndTurnAnomaly {
   requestId?: string;
 }
 
-export type ResponseAnomaly = ToolUseWithEndTurnAnomaly;
+/**
+ * An adapter skipped tool-call entries of a round because they were malformed
+ * (no non-empty string function name), so they are not in the content and
+ * nothing ran for them. The round keeps the provider's own stop reason: a
+ * `tool_use` stop with no `tool_use` block runs nothing. A host that gates on
+ * the stop reason can retry or re-prompt on this entry instead of finding the
+ * drop in a log.
+ */
+export interface ToolCallsSkippedAnomaly {
+  kind: 'tool_calls_skipped';
+
+  /** 0-based round index within this call (the index round reports use). */
+  round: number;
+
+  /** How many entries the adapter skipped in this round. */
+  skippedToolCalls: number;
+
+  /** The provider's stop token for the round, when it sent one. */
+  providerStopReason?: string;
+
+  /** Model that served the round. */
+  model: string;
+
+  /** The provider's response id, when it sent one. */
+  messageId?: string;
+
+  /** The provider's request id, when known. */
+  requestId?: string;
+}
+
+export type ResponseAnomaly = ToolUseWithEndTurnAnomaly | ToolCallsSkippedAnomaly;
 
 export interface RawAccess {
   /** Exact request body sent to provider */

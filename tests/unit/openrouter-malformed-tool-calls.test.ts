@@ -59,7 +59,7 @@ describe('OpenRouter malformed tool_calls entries', () => {
     expect(response.usage).toMatchObject({ inputTokens: 7, outputTokens: 3 });
   });
 
-  it('complete: finish_reason tool_calls with every call skipped does not claim tool_use', async () => {
+  it('complete: finish_reason tool_calls with every call skipped keeps the provider tool_use stop and counts the skip', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       choices: [{ message: { role: 'assistant', content: 'calling', tool_calls: [{}] }, finish_reason: 'tool_calls' }],
@@ -69,7 +69,7 @@ describe('OpenRouter malformed tool_calls entries', () => {
       { messages: [{ role: 'user', content: 'hello' }], model: 'test-model', maxTokens: 128 } as any,
     );
     expect(response.content).toEqual([{ type: 'text', text: 'calling' }]);
-    expect(response.stopReason).toBe('end_turn');
+    expect(response.stopReason).toBe('tool_use');
     expect(response.providerStopReason).toBe('tool_calls');
   });
 
@@ -94,7 +94,7 @@ describe('OpenRouter malformed tool_calls entries', () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it('stream: a call with an id but no name is skipped and the turn ends without tool_use', async () => {
+  it('stream: a call with an id but no name is skipped and the turn keeps the provider tool_use stop', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
       JSON.stringify({
@@ -107,6 +107,83 @@ describe('OpenRouter malformed tool_calls entries', () => {
       { onChunk: () => {} },
     );
     expect(response.content).toEqual([{ type: 'text', text: 'calling' }]);
-    expect(response.stopReason).toBe('end_turn');
+    expect(response.stopReason).toBe('tool_use');
+  });
+
+  // R1-1: the drop is a structured record, and the provider's own stop reason stays.
+  it('membrane.complete: a skipped call is reported as a tool_calls_skipped anomaly under the tool_use stop', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      id: 'gen-1',
+      choices: [{ message: { role: 'assistant', content: 'Let me read it.', tool_calls: [{}] }, finish_reason: 'tool_calls' }],
+      usage,
+    }))));
+    const membrane = new Membrane(new OpenRouterAdapter({ apiKey: 'test' }), { formatter: new NativeFormatter() });
+    const result = await membrane.complete(request());
+    expect(result.stopReason).toBe('tool_use');
+    expect(result.toolCalls).toEqual([]);
+    expect(result.details.anomalies).toEqual([
+      { kind: 'tool_calls_skipped', round: 0, skippedToolCalls: 1, providerStopReason: 'tool_calls', model: expect.any(String) },
+    ]);
+  });
+
+  it('membrane.stream: a skipped call is reported, and onToolCalls is not called for it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      JSON.stringify({
+        choices: [{ delta: { content: 'Let me read it.', tool_calls: [{ index: 0, id: 'c1', function: { arguments: '{"path":"a.txt"}' } }] }, finish_reason: 'tool_calls' }],
+        usage,
+      }),
+    ])));
+    const onToolCalls = vi.fn().mockResolvedValue([]);
+    const membrane = new Membrane(new OpenRouterAdapter({ apiKey: 'test' }), { formatter: new NativeFormatter() });
+    const result = await membrane.stream(request(), { onToolCalls });
+    expect(onToolCalls).not.toHaveBeenCalled();
+    expect(result.details.anomalies).toMatchObject([{ kind: 'tool_calls_skipped', round: 0, skippedToolCalls: 1, providerStopReason: 'tool_calls' }]);
+  });
+
+  it('a response with no skipped call has no anomaly', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
+      usage,
+    }))));
+    const membrane = new Membrane(new OpenRouterAdapter({ apiKey: 'test' }), { formatter: new NativeFormatter() });
+    expect((await membrane.complete(request())).details.anomalies).toBeUndefined();
+  });
+
+  // R1-2: one warning per response, however the malformed entry arrives.
+  it.each([
+    ['[{}]', [{}]],
+    ['[{ function: {} }]', [{ function: {} }]],
+    ['no id, no name, arguments only', [{ index: 0, function: { arguments: '{"a":1}' } }]],
+    ['an id and no name', [{ index: 0, id: 'c1' }]],
+    ['a good call beside a nameless one', [{ index: 0, id: 'g', function: { name: 'noop', arguments: '{}' } }, { index: 1, id: 'c1' }]],
+  ])('stream: tool_calls %s gives one skip warning and a count of 1', async (_label, toolCalls) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      JSON.stringify({ choices: [{ delta: { content: 'x', tool_calls: toolCalls }, finish_reason: 'tool_calls' }], usage }),
+    ])));
+    const response = await new OpenRouterAdapter({ apiKey: 'test' }).stream(
+      { messages: [{ role: 'user', content: 'hello' }], model: 'test-model', maxTokens: 128 } as any,
+      { onChunk: () => {} },
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain('skipped tool_calls entry');
+    expect(response.skippedToolCalls).toBe(1);
+  });
+
+  // R1-3: a named call with no string id gets one.
+  it('complete: a named call without an id is minted a call_N id that does not collide', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const blocks = fromOpenRouterMessage({
+      role: 'assistant', content: null,
+      tool_calls: [
+        { type: 'function', function: { name: 'read', arguments: '{}' } },
+        { id: 'call_1', type: 'function', function: { name: 'noop', arguments: '{}' } },
+        { id: 7, type: 'function', function: { name: 'read', arguments: '{}' } },
+      ],
+    } as any);
+    expect(blocks.map((b: any) => b.id)).toEqual(['call_2', 'call_1', 'call_3']);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

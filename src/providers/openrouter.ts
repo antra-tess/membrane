@@ -22,7 +22,7 @@ import { errorFromThrown } from '../types/errors.js';
 import { isRawItemCarrier } from '../utils/fidelity.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
-import { toolUseBlocksFromCalls, stopReasonForContent, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
+import { toolUseBlocksFromCalls, countSkippedToolCalls, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
 
 /** Content block for messages through OpenRouter */
 type OpenRouterContentBlock =
@@ -235,7 +235,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
       const readImageUrl = createImageUrlReader();
       let finishReason: string | undefined;
       let sawTerminalEvent = false;
-      const toolCalls = streamedToolCalls();
+      const toolCalls = streamedToolCalls('openrouter');
       let streamUsage: OpenRouterResponse['usage'] | undefined;
       // The model the provider served, echoed on every SSE chunk.
       let servedModel: string | undefined;
@@ -343,7 +343,7 @@ export class OpenRouterAdapter implements ProviderAdapter {
         message.tool_calls = placedToolCalls;
       }
 
-      return this.parseStreamedResponse(message, finishReason, servedModel ?? request.model, streamUsage, openRouterRequest);
+      return this.parseStreamedResponse(message, finishReason, servedModel ?? request.model, streamUsage, openRouterRequest, toolCalls.skipped());
 
     } catch (error) {
       throw callerAbort(options?.signal, error, openRouterRequest) ?? this.handleError(error, openRouterRequest);
@@ -608,10 +608,12 @@ export class OpenRouterAdapter implements ProviderAdapter {
     const cacheConvention = resolveRoutedCacheConvention(anthropicShapedCacheRead, cacheCreationTokens, cacheReadTokens);
 
     const content = this.messageToContent(message);
+    const skipped = countSkippedToolCalls(message?.tool_calls);
     return {
       content,
-      stopReason: stopReasonForContent(this.mapFinishReason(choice?.finish_reason), content),
+      stopReason: this.mapFinishReason(choice?.finish_reason),
       providerStopReason: choice?.finish_reason ?? undefined,
+      ...(skipped ? { skippedToolCalls: skipped } : {}),
       stopSequence: undefined,
       usage: {
         inputTokens: response.usage?.prompt_tokens ?? 0,
@@ -633,7 +635,8 @@ export class OpenRouterAdapter implements ProviderAdapter {
     finishReason: string | undefined,
     requestedModel: string,
     streamUsage?: OpenRouterResponse['usage'],
-    rawRequest?: unknown
+    rawRequest?: unknown,
+    skippedToolCalls = 0
   ): ProviderResponse {
     const cacheCreationTokens = streamUsage?.cache_creation_input_tokens;
     const anthropicShapedCacheRead = streamUsage?.cache_read_input_tokens;
@@ -644,8 +647,9 @@ export class OpenRouterAdapter implements ProviderAdapter {
     const content = this.messageToContent(message);
     return {
       content,
-      stopReason: stopReasonForContent(this.mapFinishReason(finishReason), content),
+      stopReason: this.mapFinishReason(finishReason),
       providerStopReason: finishReason,
+      ...(skippedToolCalls ? { skippedToolCalls } : {}),
       stopSequence: undefined,
       usage: {
         inputTokens: streamUsage?.prompt_tokens ?? 0,

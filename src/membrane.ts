@@ -25,6 +25,8 @@ import type {
   StopReason,
   StopInfo,
   ResponseAnomaly,
+  ToolUseWithEndTurnAnomaly,
+  ToolCallsSkippedAnomaly,
   TimingInfo,
   CacheInfo,
   ToolCall,
@@ -1436,6 +1438,8 @@ export class Membrane {
           anomalies.push(endTurnTools);
           if (endTurnTools.treatedAsToolUse) lastStopReason = 'tool_use';
         }
+        const skippedTools = this.toolCallsSkipped(streamResult, rounds - 1);
+        if (skippedTools) anomalies.push(skippedTools);
 
         const usageSoFar = turnUsage.addRound(streamResult.model, streamResult.usage);
         onUsage?.(usageSoFar);
@@ -2438,6 +2442,7 @@ export class Membrane {
       ? undefined
       : this.toolUseWithEndTurn(content, stopReason, providerResponse, 0);
     if (endTurnTools?.treatedAsToolUse) stopReason = 'tool_use';
+    const skippedTools = this.toolCallsSkipped(providerResponse, 0);
     const durationMs = Date.now() - startTime;
     const usage: DetailedUsage = {
       inputTokens: providerResponse.usage.inputTokens,
@@ -2475,7 +2480,7 @@ export class Membrane {
           tokensRead: providerResponse.usage.cacheReadTokens ?? 0,
           hitRatio: this.calculateCacheHitRatio(providerResponse.usage),
         },
-        ...(endTurnTools ? { anomalies: [endTurnTools] } : {}),
+        ...(endTurnTools || skippedTools ? { anomalies: [...(endTurnTools ? [endTurnTools] : []), ...(skippedTools ? [skippedTools] : [])] } : {}),
       },
       raw: {
         request: rawRequest ?? null,
@@ -2626,7 +2631,7 @@ export class Membrane {
       requestId?: string;
     },
     round: number,
-  ): ResponseAnomaly | undefined {
+  ): ToolUseWithEndTurnAnomaly | undefined {
     if (mappedStopReason !== 'end_turn' || provider.providerStopReason !== 'end_turn') return undefined;
     const calls = responseBlocks.filter(
       (b): b is ContentBlock & { type: 'tool_use' } => b.type === 'tool_use'
@@ -2634,7 +2639,7 @@ export class Membrane {
     if (calls.length === 0) return undefined;
     const incomplete = calls.filter((c) => c.unparseableInput !== undefined);
     const treatedAsToolUse = incomplete.length === 0;
-    const anomaly: ResponseAnomaly = {
+    const anomaly: ToolUseWithEndTurnAnomaly = {
       kind: 'tool_use_with_end_turn',
       round,
       providerStopReason: 'end_turn',
@@ -2652,6 +2657,29 @@ export class Membrane {
       (treatedAsToolUse
         ? 'all complete, treating the round as tool_use'
         : `${incomplete.length} incomplete (${incomplete.map((c) => c.id).join(', ')}), leaving the round as end_turn, nothing runs`) +
+      ` — message ${provider.responseId ?? '(no id)'}, request ${provider.requestId ?? '(no id)'}`,
+    );
+    return anomaly;
+  }
+
+  /** The adapter's count of skipped malformed tool-call entries for a round, as an anomaly. */
+  private toolCallsSkipped(
+    provider: Pick<ProviderResponse, 'skippedToolCalls' | 'providerStopReason' | 'model' | 'responseId' | 'requestId'>,
+    round: number,
+  ): ToolCallsSkippedAnomaly | undefined {
+    const count = provider.skippedToolCalls;
+    if (typeof count !== 'number' || !(count > 0)) return undefined;
+    const anomaly: ToolCallsSkippedAnomaly = {
+      kind: 'tool_calls_skipped',
+      round,
+      skippedToolCalls: count,
+      ...(provider.providerStopReason ? { providerStopReason: provider.providerStopReason } : {}),
+      model: provider.model ?? '',
+      ...(provider.responseId ? { messageId: provider.responseId } : {}),
+      ...(provider.requestId ? { requestId: provider.requestId } : {}),
+    };
+    this.warnLogger().warn(
+      `[membrane] ${provider.model || '(unknown model)'} round ${round}: ${count} malformed tool call(s) skipped, nothing runs for them` +
       ` — message ${provider.responseId ?? '(no id)'}, request ${provider.requestId ?? '(no id)'}`,
     );
     return anomaly;
@@ -3656,6 +3684,8 @@ export class Membrane {
           anomalies.push(endTurnTools);
           if (endTurnTools.treatedAsToolUse) lastStopReason = 'tool_use';
         }
+        const skippedTools = this.toolCallsSkipped(streamResult, rounds - 1);
+        if (skippedTools) anomalies.push(skippedTools);
 
         discardedUsage = this.mergeDiscardedAttempts(discardedUsage, streamResult.discardedUsage);
 

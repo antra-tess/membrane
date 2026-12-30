@@ -20,7 +20,7 @@ import {
 import { errorFromThrown } from '../types/errors.js';
 import { isRawItemCarrier } from '../utils/fidelity.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
-import { toolUseBlocksFromCalls, stopReasonForContent, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
+import { toolUseBlocksFromCalls, countSkippedToolCalls, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
 import { requiresCompletionTokens, noTemperatureSupport, noStopSupport } from './openai.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
 
@@ -201,7 +201,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       let reasoning = '';
       let finishReason: string | undefined;
       let sawTerminalEvent = false;
-      const toolCalls = streamedToolCalls();
+      const toolCalls = streamedToolCalls('openai-compatible');
       let streamUsage: OpenAIResponse['usage'] | undefined;
 
       const processDataLine = (data: string): void => {
@@ -286,7 +286,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         message.tool_calls = placedToolCalls;
       }
 
-      return this.parseStreamedResponse(message, finishReason, request.model, streamUsage, openAIRequest);
+      return this.parseStreamedResponse(message, finishReason, request.model, streamUsage, openAIRequest, toolCalls.skipped());
 
     } catch (error) {
       throw callerAbort(options?.signal, error, openAIRequest) ?? this.handleError(error, openAIRequest);
@@ -508,10 +508,12 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const message = choice?.message;
 
     const content = this.messageToContent(message);
+    const skipped = countSkippedToolCalls(message?.tool_calls);
     return {
       content,
-      stopReason: stopReasonForContent(this.mapFinishReason(choice?.finish_reason), content),
+      stopReason: this.mapFinishReason(choice?.finish_reason),
       providerStopReason: choice?.finish_reason ?? undefined,
+      ...(skipped ? { skippedToolCalls: skipped } : {}),
       stopSequence: undefined,
       usage: {
         inputTokens: response.usage?.prompt_tokens ?? 0,
@@ -529,13 +531,15 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     finishReason: string | undefined,
     requestedModel: string,
     streamUsage?: OpenAIResponse['usage'],
-    rawRequest?: unknown
+    rawRequest?: unknown,
+    skippedToolCalls = 0
   ): ProviderResponse {
     const content = this.messageToContent(message);
     return {
       content,
-      stopReason: stopReasonForContent(this.mapFinishReason(finishReason), content),
+      stopReason: this.mapFinishReason(finishReason),
       providerStopReason: finishReason,
+      ...(skippedToolCalls ? { skippedToolCalls } : {}),
       stopSequence: undefined,
       usage: {
         inputTokens: streamUsage?.prompt_tokens ?? 0,
