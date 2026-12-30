@@ -87,8 +87,8 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * same key isn't carried. Everything else is converted to Responses input
  * items in its place, and native items are never rewritten.
  *
- * A document in a user message goes as a note, or as an `input_file` part if it
- * is a PDF and `BuildOptions.inputFiles` is set.
+ * A document in a user message or a tool result goes as a note, or as an
+ * `input_file` part if it is a PDF and `BuildOptions.inputFiles` is set.
  *
  * A message's cacheBreakpoint goes as `cache_control` on a copy of the last item
  * up to its end. That isn't a Responses field: the adapter turns it into the
@@ -242,7 +242,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       } else if (block.type === 'tool_result') {
         flushMessage();
         // A function_call_output has no error flag, so a failed result reads as a plain one.
-        const { output, loses } = responsesToolOutput(block.content);
+        const { output, loses } = responsesToolOutput(block.content, onDocument);
         if (loses || block.isError) onAltered?.();
         out.push({
           type: 'function_call_output',

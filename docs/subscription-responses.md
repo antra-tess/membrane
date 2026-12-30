@@ -59,6 +59,12 @@ It isn't known whether this endpoint takes `input_file` parts, so in
 subscription mode `OpenAIResponsesFormatter` sends a PDF in a user message as a
 note unless the adapter's config sets `acceptsInputFiles: true`.
 
+A PDF in a tool result follows the same setting with any native-tools
+formatter. With one other than `OpenAIResponsesFormatter`, the adapter converts
+the result itself, after Membrane has checked the request's size. So
+`media.documents.maxSizeBytes` doesn't apply there, and PDFs that take the
+request over `MEMBRANE_MAX_REQUEST_BYTES` fail it instead of going as notes.
+
 Both modes declare cache-inclusive provider usage. Direct adapter callers see
 OpenAI's inclusive `inputTokens`; Membrane converts that to disjoint fresh and
 cached buckets exactly once. Applications migrating from CH's old direct adapter

@@ -1,0 +1,159 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Membrane } from '../../src/membrane.js';
+import { NativeFormatter } from '../../src/formatters/native.js';
+import { OpenAIResponsesFormatter } from '../../src/formatters/openai-responses.js';
+import type { PrefillFormatter } from '../../src/formatters/types.js';
+import { OpenAIResponsesAPIAdapter, type OpenAIResponsesAPIAdapterConfig } from '../../src/providers/openai-responses-api.js';
+import { responsesToolOutput } from '../../src/providers/responses-input.js';
+import type { MembraneConfig, NormalizedMessage, RoundReport } from '../../src/types/index.js';
+
+const base64 = (value: string) => Buffer.from(value).toString('base64');
+const PDF = base64('%PDF-1.4 a tool made this');
+const MP3 = base64('ID3 a tool said this');
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+
+const text = (value: string) => ({ type: 'text', text: value });
+const media = (type: string, data: string, mediaType: string, extra: object = {}) =>
+  ({ type, source: { type: 'base64', data, mediaType }, ...extra });
+const pdf = (data = PDF, extra: object = {}) => media('document', data, 'application/pdf', extra);
+const mp3 = () => media('audio', MP3, 'audio/mpeg');
+
+const sentText = (value: string) => ({ type: 'input_text', text: value });
+const sentFile = (data = PDF, filename = 'document.pdf') =>
+  ({ type: 'input_file', filename, file_data: `data:application/pdf;base64,${data}` });
+const sentImage = { type: 'input_image', image_url: `data:image/png;base64,${PNG}` };
+const PDF_NOTE = sentText('[Document: application/pdf, ~0KB, not shown to you]');
+const MP3_NOTE = sentText('[Audio: audio/mpeg, ~0KB, not shown to you]');
+
+const api = (config: OpenAIResponsesAPIAdapterConfig = {}) => new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test', ...config });
+const subscription = (config: OpenAIResponsesAPIAdapterConfig = {}) =>
+  new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'test' }), ...config });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+/** Send one tool call per result through Membrane; `altered` holds the indexes of the results reported altered. */
+async function send(
+  adapter: OpenAIResponsesAPIAdapter,
+  formatter: PrefillFormatter,
+  results: unknown[],
+  config: MembraneConfig = {},
+) {
+  let body: any;
+  const response = {
+    id: 'r', model: 'gpt-5.4', status: 'completed',
+    output: [{ type: 'message', id: 'm', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }],
+    usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+  };
+  vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+    body = JSON.parse(String(init.body));
+    return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+  }));
+  const messages = results.flatMap((content, i) => [
+    { participant: 'Agent', content: [{ type: 'tool_use', id: `call_${i}`, name: 'fetch', input: {} }] },
+    { participant: 'User', content: [{ type: 'tool_result', toolUseId: `call_${i}`, content }] },
+  ]) as NormalizedMessage[];
+  const membrane = new Membrane(adapter, { formatter, assistantParticipant: 'Agent', ...config });
+  let round: RoundReport | undefined;
+  const request = {
+    messages: [{ participant: 'User', content: [text('go')] } as NormalizedMessage, ...messages],
+    config: { model: 'gpt-5.4', maxTokens: 64 },
+  };
+  for await (const event of membrane.streamYielding(request)) {
+    if (event.type === 'usage' && event.round) round = event.round;
+    if (event.type === 'error') throw event.error;
+  }
+  const outputs = body.input.filter((item: any) => item.type === 'function_call_output').map((item: any) => item.output);
+  expect(round?.fidelity).toBe('established');
+  return { outputs, altered: [...round!.altered.messages].sort().map((index) => index / 2 - 1) };
+}
+
+describe.each([
+  ['OpenAIResponsesFormatter, API mode', () => new OpenAIResponsesFormatter(), api, true],
+  ['OpenAIResponsesFormatter, another endpoint', () => new OpenAIResponsesFormatter(), () => api({ baseURL: 'http://localhost:1/v1' }), false],
+  ['OpenAIResponsesFormatter, subscription', () => new OpenAIResponsesFormatter(), subscription, false],
+  ['NativeFormatter, subscription', () => new NativeFormatter(), subscription, false],
+  ['NativeFormatter, subscription told it takes files', () => new NativeFormatter(), () => subscription({ acceptsInputFiles: true }), true],
+] as const)('media in a tool result: %s', (_name, formatter, adapter, takesFiles) => {
+  it(`a PDF goes as a ${takesFiles ? 'file' : 'note'}, audio as a note, with an image beside them or not`, async () => {
+    const { outputs, altered } = await send(adapter(), formatter(), [
+      [text('here'), media('image', PNG, 'image/png'), pdf(PDF, { filename: 'plan' }), mp3()],
+      [text('here'), pdf()],
+      [mp3()],
+    ]);
+    expect(outputs).toEqual([
+      [sentText('here'), sentImage, takesFiles ? sentFile(PDF, 'plan.pdf') : PDF_NOTE, MP3_NOTE],
+      [sentText('here'), takesFiles ? sentFile() : PDF_NOTE],
+      [MP3_NOTE],
+    ]);
+    expect(altered).toEqual(takesFiles ? [0, 2] : [0, 1, 2]);
+  });
+
+  it("MCP's form goes the same way", async () => {
+    const { outputs } = await send(adapter(), formatter(), [[
+      { type: 'document', data: PDF, mimeType: 'application/pdf' }, { type: 'audio', data: MP3, mimeType: 'audio/mpeg' },
+    ]]);
+    expect(outputs).toEqual([[takesFiles ? sentFile() : PDF_NOTE, MP3_NOTE]]);
+  });
+
+  it('text goes byte for byte as it did', async () => {
+    const blocks = [text('one'), text('"two"')];
+    const { outputs, altered } = await send(adapter(), formatter(), ['plain', blocks]);
+    expect(outputs).toEqual(['plain', '[{"type":"text","text":"one"},{"type":"text","text":"\\"two\\""}]']);
+    expect(altered).toEqual([]);
+  });
+});
+
+describe('the limits on PDFs', () => {
+  const big = (bytes: number) => base64('%PDF-1.4 '.padEnd(bytes, ' '));
+  const bigNote = sentText('[Document: application/pdf, ~3KB, not shown to you]');
+
+  it("the config's document limit applies in a tool result", async () => {
+    const { outputs, altered } = await send(api(), new OpenAIResponsesFormatter(), [[pdf(big(3000))], [pdf(big(3001))]],
+      { media: { documents: { maxSizeBytes: 3000 } } });
+    expect(outputs).toEqual([[sentFile(big(3000))], [bigNote]]);
+    expect(altered).toEqual([1]);
+  });
+
+  it('the newest PDFs that fit the request byte cap go, and the older one is noted and reported', async () => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '10000');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { outputs, altered } = await send(api(), new OpenAIResponsesFormatter(), [3000, 3001, 3002].map((bytes) => [pdf(big(bytes))]));
+    expect(outputs).toEqual([[bigNote], [sentFile(big(3001))], [sentFile(big(3002))]]);
+    expect(altered).toEqual([0]);
+  });
+
+  it('a document that is no PDF is noted and reported where files are taken', async () => {
+    for (const [formatter, adapter] of [
+      [new OpenAIResponsesFormatter(), api()],
+      [new NativeFormatter(), subscription({ acceptsInputFiles: true })],
+    ] as const) {
+      const { outputs, altered } = await send(adapter, formatter, [[pdf()], [media('document', base64('PK'), 'application/zip')]]);
+      expect(outputs).toEqual([[sentFile()], [sentText('[Document: application/zip, ~0KB, not shown to you]')]]);
+      expect(altered).toEqual([1]);
+    }
+  });
+});
+
+describe('responsesToolOutput', () => {
+  it.each([
+    ['document', pdf(), 'Document: application/pdf'],
+    ['audio', mp3(), 'Audio: audio/mpeg'],
+    ['video', media('video', base64('mp4'), 'video/mp4'), 'Video: video/mp4'],
+    ['generated image', { type: 'generated_image', data: PNG, mimeType: 'image/png' }, 'Image: image/png'],
+  ])('%s: a note, which counts as a loss', (_name, block, said) => {
+    expect(responsesToolOutput([block])).toEqual({ output: [sentText(`[${said}, ~0KB, not shown to you]`)], loses: true });
+  });
+
+  it.each([
+    ['a text document', { type: 'document', source: { type: 'text', data: 'readable', media_type: 'text/plain' } }],
+    ['a linked document', { type: 'document', source: { type: 'url', url: 'https://example.com/a.pdf' } }],
+    ['another kind of block', { type: 'resource_link', uri: 'file:///a' }],
+  ])('%s holds no inline media, so it keeps the string form', (_name, block) => {
+    const content = [text('t'), block];
+    expect(responsesToolOutput(content)).toEqual({ output: JSON.stringify(content), loses: true });
+  });
+});

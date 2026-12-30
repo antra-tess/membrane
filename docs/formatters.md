@@ -85,6 +85,8 @@ The Responses formatter owns its provider-native input-item representation, incl
 
 A document block in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts; set it in the adapter's config to `true` for another endpoint that takes files, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Neither this setting nor the limits below change native items: their `input_file` parts go as given.
 
+A document in a tool result follows the same rules, in the call's `output`, except that one with no inline data, such as a link, stays there as its block's JSON. Audio, video and generated images there go as notes of the same kind (`[Audio: …]`), and count as alterations. A result with no media in it goes as before: a string as it is, and an array of blocks as its JSON.
+
 This starts with a document block that reaches the formatter. A host that turns a channel attachment into text first sends only that text.
 
 A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. Newer PDFs are placed first, without changing message order, so an older one can become a note as the conversation grows.
