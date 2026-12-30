@@ -1,4 +1,4 @@
-import type { ContentBlock } from '../types/index.js';
+import type { ContentBlock, RedactedThinkingContent } from '../types/index.js';
 
 /**
  * Anthropic validates a thinking block's signature against its text, so a
@@ -78,10 +78,11 @@ export function isUnsignedThinking(block: unknown): boolean {
  * A block with none of them can be either provider's.
  */
 export function isOpenAIRedactedThinking(block: unknown): boolean {
-  const value = block as { type?: unknown; rawItem?: { type?: unknown } | null; itemId?: unknown; outputIndex?: unknown } | null | undefined;
+  const value = block as Partial<RedactedThinkingContent> | null | undefined;
+  const item = value?.rawItem as { type?: unknown } | null | undefined;
   return value?.type === 'redacted_thinking' && (
-    value.rawItem?.type === 'reasoning'
-    || value.rawItem?.type === 'compaction'
+    item?.type === 'reasoning'
+    || item?.type === 'compaction'
     || typeof value.itemId === 'string'
     || typeof value.outputIndex === 'number'
   );

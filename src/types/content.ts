@@ -218,13 +218,13 @@ export interface RedactedThinkingContent {
   data: string;
   /**
    * See {@link TextContent.rawItem}. On this block, requests to Anthropic and
-   * Bedrock also read its `type`, to tell that OpenAI made the block. When
-   * you remove it from a block of OpenAI's, keep `itemId` and `outputIndex`:
-   * with none of the three, the block looks the same as Anthropic's and is
-   * sent to Anthropic, which refuses it.
+   * Bedrock also read its `type`: `reasoning` or `compaction` shows that
+   * OpenAI made the block. When you remove it from a block of OpenAI's, keep
+   * `itemId` and `outputIndex`: with none of the three, the block looks the
+   * same as Anthropic's and is sent to Anthropic, which refuses it.
    */
   rawItem?: unknown;
-  /** The id of the OpenAI Responses item the block came from, if it had one. It shows who made the block, and isn't sent. */
+  /** The id of the OpenAI Responses item the block came from, if it had one. It shows who made the block. This field isn't sent, but a replayed `rawItem` holds the same id. */
   itemId?: string;
   /** The place of that item in the response's output. It shows who made the block, and isn't sent. */
   outputIndex?: number;
