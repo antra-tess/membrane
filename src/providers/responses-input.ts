@@ -1,6 +1,5 @@
 import type { ProviderRequest } from '../types/index.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
-import { isUnmarkedRedactedThinking } from '../utils/thinking-carriers.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 import type { OpenAIResponsesInputItem } from './openai-responses-api.js';
 
@@ -22,10 +21,6 @@ export function normalizeResponsesInput(
   for (const rawMessage of messages as unknown[]) {
     if (!isObject(rawMessage)) {
       output.push(rawMessage);
-      continue;
-    }
-    if (isUnmarkedRedactedThinking(rawMessage)) {
-      onDropped?.(rawMessage);
       continue;
     }
     if (rawMessage.type !== 'message' && rawMessage.role === undefined) {
@@ -61,7 +56,7 @@ export function normalizeResponsesInput(
         onDropped?.();
         continue;
       }
-      if (carriesAnthropicServerBlock(rawBlock) || isUnmarkedRedactedThinking(rawBlock)) {
+      if (carriesAnthropicServerBlock(rawBlock)) {
         onDropped?.(rawBlock);
         continue;
       }
@@ -129,7 +124,7 @@ function normalizeStandaloneItem(item: JsonObject, onDropped?: (block?: unknown)
  * "Missing required parameter: 'input[N].summary'". */
 function reasoningInputItem(block: JsonObject): unknown {
   const raw = block.rawItem;
-  if (isObject(raw) && typeof raw.type === 'string') return raw;
+  if (isObject(raw) && raw.type === 'reasoning') return raw;
   return { type: 'reasoning', summary: [], encrypted_content: asString(block.data) };
 }
 

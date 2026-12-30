@@ -212,18 +212,21 @@ export interface RedactedThinkingContent {
    * Encrypted reasoning payload from the provider. Opaque — must be
    * round-tripped verbatim in assistant turns or the block is worthless
    * (the API decrypts it to reconstruct prior reasoning). Only the provider
-   * that made it can: Anthropic and OpenAI each refuse a request holding the
-   * other's, so a request to one leaves the other's out and reports it.
+   * that made it can: a request to Anthropic or Bedrock leaves out a block
+   * whose `rawItem`, `itemId` or `outputIndex` shows that OpenAI made it.
    */
   data: string;
   /**
-   * See {@link TextContent.rawItem}. The Responses adapter puts this, `itemId`
-   * and `outputIndex` on every `redacted_thinking` block it makes, and any one
-   * of them marks the block as OpenAI's. If only this one is removed, OpenAI
-   * is sent an item without an id, built from `data`. A block with none of
-   * them is taken for Anthropic's.
+   * See {@link TextContent.rawItem}. When you remove it from a block of
+   * OpenAI's, keep `itemId` and `outputIndex`: with none of the three, the
+   * block looks the same as Anthropic's and is sent to Anthropic, which
+   * refuses it.
    */
   rawItem?: unknown;
+  /** The id of the OpenAI Responses item the block came from, if it had one. It shows who made the block, and isn't sent. */
+  itemId?: string;
+  /** The place of that item in the response's output. It shows who made the block, and isn't sent. */
+  outputIndex?: number;
 }
 
 /**

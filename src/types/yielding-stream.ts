@@ -117,8 +117,8 @@ export interface RoundReport {
    * alterations). Where a path sends a provider-native raw form in place of
    * the fields it stands in for (on the OpenAI Responses formatter, a
    * block's `rawItem` and a message's `openaiResponsesItems`; in the
-   * Responses API adapter, a `redacted_thinking` block's `rawItem`;
-   * on the XML prefill path, `rawXml`), "verbatim" means that raw
+   * Responses API adapter, a `redacted_thinking` block's reasoning
+   * `rawItem`; on the XML prefill path, `rawXml`), "verbatim" means that raw
    * form: content a consumer edited without dropping its raw form isn't
    * named, because the edit never reaches the wire. A
    * zero-width carrier (`''` text holding an object `rawItem`) that a path

@@ -70,25 +70,21 @@ export function isUnsignedThinking(block: unknown): boolean {
 }
 
 /**
- * Whether a `redacted_thinking` block is known to be OpenAI's. Only the
- * provider that made one can read its `data`, and Anthropic and OpenAI each
- * refuse a request holding the other's (antra-tess/membrane#193). The Responses
- * adapter puts `rawItem`, `itemId` and `outputIndex` on every one it makes, and
- * Anthropic's has none of them. Any one is enough: an application that edits a
- * turn may have to remove `rawItem`, and the other two stay.
+ * Whether a `redacted_thinking` block carries a sign that OpenAI made it.
+ * Anthropic refuses reasoning it didn't encrypt (antra-tess/membrane#193). The
+ * Responses adapter puts `rawItem` and `outputIndex` on every one it makes, and
+ * `itemId` where the item has an id; Anthropic's has none of them. Any one is
+ * enough, since an application that edits a turn may have to remove `rawItem`.
+ * A block with none can still be OpenAI's, so its absence says nothing.
  */
 export function isOpenAIRedactedThinking(block: unknown): boolean {
   const value = block as { type?: unknown; rawItem?: { type?: unknown } | null; itemId?: unknown; outputIndex?: unknown } | null | undefined;
   return value?.type === 'redacted_thinking' && (
-    typeof value.rawItem?.type === 'string'
+    value.rawItem?.type === 'reasoning'
+    || value.rawItem?.type === 'compaction'
     || typeof value.itemId === 'string'
     || typeof value.outputIndex === 'number'
   );
-}
-
-/** A `redacted_thinking` block with no sign that it's OpenAI's, as Anthropic's are. */
-export function isUnmarkedRedactedThinking(block: unknown): boolean {
-  return (block as { type?: unknown } | null | undefined)?.type === 'redacted_thinking' && !isOpenAIRedactedThinking(block);
 }
 
 export function thinkingCarrierKey(block: ContentBlock): string {

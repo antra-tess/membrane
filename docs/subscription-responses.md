@@ -47,8 +47,7 @@ fallback tier invokes the optional callback once per adapter.
 
 Native Responses items retain their metadata and encrypted reasoning. The
 subscription compatibility path also accepts normalized maintenance text,
-images, tool calls/results, and encrypted reasoning blocks that OpenAI made; it
-leaves out and reports any other, such as Anthropic's. API mode retains its
+images, tool calls/results, and encrypted reasoning blocks. API mode retains its
 existing verbatim native-input contract. Subscription mode honors per-request formatter overrides, retaining names in
 multi-participant maintenance calls. API mode keeps its native-input formatter
 guard. Decorators must forward `requiresNativeResponsesInput` and
