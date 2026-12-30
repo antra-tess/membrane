@@ -1183,6 +1183,9 @@ export class AnthropicAdapter implements ProviderAdapter {
       if (gw.includes('overloaded')) {
         return serverError(message, 529, error, rawRequest);
       }
+      // A stream's error event. errorFromThrown would read the SDK's rendering
+      // of the whole event, which can echo the request.
+      if (error.status === undefined) return classified;
     }
 
     return errorFromThrown(error, rawRequest, this.client.baseURL);

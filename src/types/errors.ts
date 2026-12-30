@@ -848,13 +848,11 @@ function classifyMessage(rawMessage: string, ownText: string = rawMessage): {
 } {
   const message = rawMessage.toLowerCase();
 
-  // Before the rate limit: OpenAI's text links to its rate-limits page.
-  if (REQUEST_OVER_LIMIT_PATTERN.test(ownText)) {
-    return { type: 'context_length', retryable: false };
-  }
-
   if (RATE_LIMIT_PATTERN.test(message)) {
-    return { type: 'rate_limit', retryable: true, httpStatus: 429 };
+    // OpenAI's text for a request over the limit links to its rate-limits page.
+    return REQUEST_OVER_LIMIT_PATTERN.test(ownText)
+      ? { type: 'context_length', retryable: false, httpStatus: 429 }
+      : { type: 'rate_limit', retryable: true, httpStatus: 429 };
   }
 
   if (ACCOUNT_REFUSAL_PATTERN.test(ownText)) {
@@ -877,7 +875,7 @@ function classifyMessage(rawMessage: string, ownText: string = rawMessage): {
     return { type: 'server', retryable: true };
   }
 
-  if (CONTEXT_LENGTH_PATTERN.test(ownText)) {
+  if (CONTEXT_LENGTH_PATTERN.test(ownText) || REQUEST_OVER_LIMIT_PATTERN.test(ownText)) {
     return { type: 'context_length', retryable: false };
   }
 

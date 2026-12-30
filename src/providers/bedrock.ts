@@ -19,7 +19,7 @@ import {
   networkError,
   withRawRequest,
 } from '../types/index.js';
-import { errorFromThrown, systemChangeRefusedError } from '../types/errors.js';
+import { errorFromThrown, extractProviderErrorFields, systemChangeRefusedError } from '../types/errors.js';
 import { stripEmptyTextAfterPassthrough } from '../utils/empty-text.js';
 import { createCombinedSignal, isDeadlineAbort, deadlineTimeoutError, assertTerminalEventObserved, toolUseInputFromText, toolUseInputFromValue, streamIndex, isEventObject, isToolCallBlock, isToolCallArgumentsDelta, progressOfAnthropicEvent, callerAbort } from './utils.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
@@ -982,7 +982,9 @@ export class BedrockAdapter implements ProviderAdapter {
         status: error.status,
         fallbackStatus: 500,
         code: error.code,
-        body: error.message,
+        // Only the provider's own message: error.message can be a rendering of
+        // the whole event, which can echo the request.
+        body: error.error === undefined ? error.message : { message: extractProviderErrorFields(error.error).message },
         message: error.message,
         rawError: error,
         rawRequest,

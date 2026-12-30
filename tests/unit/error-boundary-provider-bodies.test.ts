@@ -3,8 +3,9 @@
  * Anthropic's and Gemini's own words (and inside OpenRouter's wrapper), a bad
  * Google key as a 400, a refusal of the account or its credential that
  * Anthropic sends as a 400, a Gemini quota no retry can outlast, a request
- * larger than OpenAI's per-minute limit, a retry hint stated only in prose, Bedrock's exception type in a header, and transport
- * failures that carry no status at all.
+ * larger than OpenAI's per-minute limit, a retry hint stated only in prose,
+ * Bedrock's exception type in a header, and transport failures that carry no
+ * status at all.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +19,8 @@ import { OpenAIResponsesAPIAdapter } from '../../src/providers/openai-responses-
 import { BedrockAdapter } from '../../src/providers/bedrock.js';
 import { MembraneError, classifyError } from '../../src/types/errors.js';
 import type { ProviderRequest } from '../../src/types/provider.js';
-import { stubFetchWithSseLines } from '../helpers/sse-fixtures.js';
+import { chunkFrame, streamBody } from '../helpers/bedrock-event-stream.js';
+import { stubFetchWithRawSse, stubFetchWithSseLines } from '../helpers/sse-fixtures.js';
 
 const request: ProviderRequest = { model: 'zz-model-1', messages: [{ role: 'user', content: 'zz-prompt' }], maxTokens: 16 };
 
@@ -401,6 +403,10 @@ describe('a 429 for a request larger than the limit itself is context_length', (
 
   async function streamFailure(adapter: OpenAIAdapter | OpenAIResponsesAPIAdapter, frame: unknown): Promise<MembraneError> {
     stubFetchWithSseLines([JSON.stringify(frame)]);
+    return streamRejection(adapter);
+  }
+
+  async function streamRejection(adapter: { stream(request: ProviderRequest, callbacks: never): Promise<unknown> }): Promise<MembraneError> {
     const error = await adapter.stream(request, { onChunk: () => {} } as never).then(() => undefined, (thrown) => thrown);
     expect(error).toBeInstanceOf(MembraneError);
     return error as MembraneError;
@@ -446,10 +452,10 @@ describe('a 429 for a request larger than the limit itself is context_length', (
       type: 'response.failed',
       response: { id: 'resp_zz', status: 'failed', output: [], error: { code: 'rate_limit_exceeded', message } },
     });
-    expect(await streamFailure(responses(), failed(tooLarge))).toMatchObject({ type: 'context_length', retryable: false });
+    expect(await streamFailure(responses(), failed(tooLarge))).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
     expect(await streamFailure(responses(), failed(reached))).toMatchObject({ type: 'rate_limit', retryable: true });
     for (const type of ['tokens', undefined]) {
-      expect(await streamFailure(openai(), { error: { type, message: tooLarge } })).toMatchObject({ type: 'context_length', retryable: false });
+      expect(await streamFailure(openai(), { error: { type, message: tooLarge } })).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
       expect(await streamFailure(openai(), { error: { type, message: reached } })).toMatchObject({ type: 'rate_limit', retryable: true });
     }
   });
@@ -468,8 +474,37 @@ describe('a 429 for a request larger than the limit itself is context_length', (
   });
 
   it('a plain Error carrying only the text', () => {
-    expect(classifyError(new Error(`429 ${tooLarge}`))).toMatchObject({ type: 'context_length', retryable: false });
+    expect(classifyError(new Error(`429 ${tooLarge}`))).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
     expect(classifyError(new Error(`429 ${reached}`))).toMatchObject({ type: 'rate_limit', retryable: true });
+    const bare = classifyError(new Error('Request too large for gpt-4o'));
+    expect(bare).toMatchObject({ type: 'context_length', retryable: false });
+    expect(bare.httpStatus).toBeUndefined();
+    expect(classifyError(new Error('503 upstream unavailable; request too large'))).toMatchObject({ type: 'server', retryable: true });
+  });
+
+  it("bedrock: a stream error's own message decides, not a request it echoes", async () => {
+    const bedrock = (error: object) => {
+      const body = streamBody([chunkFrame({ type: 'error', error })]);
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body })));
+      return streamRejection(new BedrockAdapter({ accessKeyId: 'zz-key', secretAccessKey: 'zz-secret', region: 'us-east-1' }));
+    };
+    const echo = { type: 'rate_limit_error', details: [{ request: tooLarge }] };
+    expect(await bedrock(echo)).toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
+    expect(await bedrock({ ...echo, Message: reached })).toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
+    expect(await bedrock({ type: 'rate_limit_error', message: tooLarge })).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
+    expect(await bedrock({ type: 'rate_limit_error', code: 'zz_code', message: reached }), 'its type gives the status')
+      .toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
+  });
+
+  it("anthropic: a stream error's own message decides, not a request it echoes", async () => {
+    const anthropic = (error: object) => {
+      stubFetchWithRawSse([`event: error\ndata: ${JSON.stringify({ type: 'error', error })}\n\n`]);
+      return streamRejection(new AnthropicAdapter({ apiKey: 'zz-key-anthropic' }));
+    };
+    const message = 'Request too large for zz-model-1';
+    expect(await anthropic({ type: 'zz_unmapped', message: 'request failed', details: [{ request: message }] }))
+      .toMatchObject({ type: 'unknown', retryable: false, providerErrorCode: 'zz_unmapped' });
+    expect(await anthropic({ type: 'zz_unmapped', message })).toMatchObject({ type: 'context_length', retryable: false });
   });
 });
 
