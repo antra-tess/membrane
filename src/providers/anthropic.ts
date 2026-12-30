@@ -1153,7 +1153,7 @@ export class AnthropicAdapter implements ProviderAdapter {
         body: error.error,
         message,
         retryAfterMs: this.parseRetryAfter(error),
-        // A 429 the server says to retry stays a rate limit, with its stated wait.
+        // A 429 the server says to retry stays a rate limit.
         overLimitIsFinal: error.headers?.get?.('x-should-retry') !== 'true',
         rawError: error,
         rawRequest,

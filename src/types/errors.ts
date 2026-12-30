@@ -403,7 +403,7 @@ const REQUEST_OVER_LIMIT_PATTERN = /\brequest too large for (?:(?!\. ).){0,300}\
  * earlier request, which a wait can fix. An ordinary rate limit says "Limit N,
  * Used U, Requested M".
  */
-const PASSING_LIMIT_PATTERN = /\b(?:remaining|left|last|previous|earlier)\b|\bused:? \d/i;
+const PASSING_LIMIT_PATTERN = /\b(?:remaining|available|left|last|previous|prior|earlier)\b|\bused:?\s*\d/i;
 
 const RATE_LIMIT_PATTERN = /\b429\b|(?<![a-z])rate[ _-]?limit|too many requests/i;
 

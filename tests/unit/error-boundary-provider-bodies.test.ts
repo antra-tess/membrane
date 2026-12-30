@@ -437,6 +437,9 @@ describe('an HTTP 429 for a request larger than the limit itself is context_leng
       'Request too large for gpt-4.1 on tokens per min (TPM): Limit 30000, Used 25000, Requested 8000.',
       'Your last request too large for gpt-4.1 on tokens per min (TPM) still counts. Please try again in 6s.',
       'The previous request too large for gpt-4.1 on tokens per min (TPM) still counts.',
+      'Your prior request too large for gpt-4.1 on tokens per min (TPM) still counts.',
+      'Request too large for the available balance of tokens per minute.',
+      'Request too large for gpt-4.1 on tokens per min (TPM): Limit 30000, Used:25000, Requested 8000.',
       'The input tokens must be reduced to fit what is left this minute.',
       'The input tokens must be reduced: earlier requests took most of the limit.',
       'Request too large for this queue. Rate limit reached on tokens per min (TPM). Please try again in 6s.',
@@ -472,7 +475,7 @@ describe('an HTTP 429 for a request larger than the limit itself is context_leng
     expect(await outcome(anthropic())).toMatchObject({ type: 'rate_limit', retryable: true, retryAfterMs: 120_000, sends: 1 });
   });
 
-  it('an error inside a stream is typed as before, whatever status it names', async () => {
+  it('an error inside a stream or a 200 body is typed as before, whatever status it names', async () => {
     const streamed = (adapter: ProviderAdapter) => failure({ complete: (r) => adapter.stream(r, { onChunk: () => {} } as never) });
     const before = { type: 'rate_limit', retryable: true, httpStatus: 429 };
     for (const code of [429, 'rate_limit_exceeded']) {
@@ -482,6 +485,8 @@ describe('an HTTP 429 for a request larger than the limit itself is context_leng
     const event = { type: 'error', error: { type: 'rate_limit_error', message: tooLarge } };
     stubFetchWithRawSse([`event: error\ndata: ${JSON.stringify(event)}\n\n`]);
     expect(await streamed(anthropic())).toMatchObject(before);
+    stubHttpFailure(200, { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: tooLarge } });
+    expect(await failure(new GeminiAdapter({ apiKey: 'zz-key-gemini' }))).toMatchObject(before);
   });
 });
 
