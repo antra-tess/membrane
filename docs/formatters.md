@@ -81,7 +81,7 @@ A prompt string may seed a parser through `assistantPrefill` without being an as
 
 ### OpenAIResponsesFormatter
 
-The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
+The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. It leaves out a `redacted_thinking` block with no `rawItem`, and reports its message altered: Anthropic's has none, and OpenAI refuses a request that holds it. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
 
 ## Prefill compatibility
 

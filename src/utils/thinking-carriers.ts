@@ -69,6 +69,23 @@ export function isUnsignedThinking(block: unknown): boolean {
   return value?.type === 'thinking' && !value.signature;
 }
 
+/**
+ * A `redacted_thinking` block's `data` can be read only by the provider that
+ * made it, and Anthropic and OpenAI each refuse a request holding the other's
+ * (antra-tess/membrane#193). OpenAI's is told apart by its `rawItem`, the
+ * Responses reasoning item it was read from, which the Responses adapter puts
+ * on every one it makes; Anthropic's has none.
+ */
+export function isResponsesReasoning(block: unknown): boolean {
+  const value = block as { type?: unknown; rawItem?: { type?: unknown } | null } | null | undefined;
+  return value?.type === 'redacted_thinking' && value.rawItem?.type === 'reasoning';
+}
+
+/** A `redacted_thinking` block that isn't known to be OpenAI's, so it isn't sent there. */
+export function isReasoningWithoutItem(block: unknown): boolean {
+  return (block as { type?: unknown } | null | undefined)?.type === 'redacted_thinking' && !isResponsesReasoning(block);
+}
+
 export function thinkingCarrierKey(block: ContentBlock): string {
   if (block.type === 'thinking') {
     const { thinking, signature } = block as { thinking?: string; signature?: string };

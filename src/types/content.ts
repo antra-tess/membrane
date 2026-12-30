@@ -47,6 +47,9 @@ export interface TextContent {
    * change won't reach the provider, and round reports count the block as
    * carried when its item is. A path that leaves out a
    * zero-width carrier reports its message altered.
+   *
+   * On a `redacted_thinking` block it also says which provider made the block:
+   * see {@link RedactedThinkingContent.rawItem}.
    */
   rawItem?: unknown;
 }
@@ -211,10 +214,19 @@ export interface RedactedThinkingContent {
   /**
    * Encrypted reasoning payload from the provider. Opaque — must be
    * round-tripped verbatim in assistant turns or the block is worthless
-   * (the API decrypts it to reconstruct prior reasoning).
+   * (the API decrypts it to reconstruct prior reasoning). Only the provider
+   * that made it can: Anthropic and OpenAI each refuse a request holding the
+   * other's, so a request to one leaves the other's out and reports it.
    */
   data: string;
-  /** See {@link TextContent.rawItem}. */
+  /**
+   * On OpenAI's, the Responses reasoning item (`type: 'reasoning'`) it was
+   * read from; Anthropic's has none. This is how the two are told apart, so
+   * store it with the block, and to remove the reasoning remove the whole
+   * block: one kept without its item is taken for Anthropic's, isn't sent to
+   * OpenAI, and is refused by Anthropic. See also
+   * {@link TextContent.rawItem}.
+   */
   rawItem?: unknown;
 }
 

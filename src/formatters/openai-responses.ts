@@ -239,10 +239,9 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
           call_id: block.toolUseId,
           output,
         });
-      } else if (block.type === 'redacted_thinking') {
-        flushMessage();
-        out.push({ type: 'reasoning', encrypted_content: block.data, summary: [] });
       } else {
+        // A redacted_thinking block here has no `rawItem`, so it isn't known to
+        // be OpenAI's, which refuses a request over another provider's (#193).
         onAltered?.();
       }
     }
