@@ -22,42 +22,64 @@ export function responsesDocumentNote(block: DocumentContent): { type: 'input_te
 /** Told by its first bytes, as images are: a file the API refuses fails every later request too. */
 function isPdf({ block: { source } }: NotedDocument): boolean {
   return source?.type === 'base64' && typeof source.data === 'string' &&
-    Buffer.from(source.data.trimStart().slice(0, 8), 'base64').toString('latin1').startsWith('%PDF-');
+    Buffer.from(source.data.slice(0, 64), 'base64').toString('latin1').startsWith('%PDF-');
+}
+
+/** OpenAI's file-input guide: each file must be under 50 MB, and a request's files
+ *  at most 50 MB together. It doesn't say which MB, so this is the smaller one, or
+ *  whether base64 counts, so files are counted decoded. */
+const OPENAI_FILE_BYTES = 50_000_000;
+
+/** The bytes of the files that native items carry inline, in a message or a tool output. */
+function inlineFileBytes(items: object[]): number {
+  let bytes = 0;
+  for (const { content, output } of items as Array<{ content?: unknown; output?: unknown }>) {
+    for (const part of [content, output].flat() as Array<{ type?: unknown; file_data?: unknown } | null | undefined>) {
+      if (part?.type !== 'input_file' || typeof part.file_data !== 'string') continue;
+      bytes += Buffer.from(part.file_data.slice(part.file_data.indexOf(',') + 1), 'base64').length;
+    }
+  }
+  return bytes;
 }
 
 /**
  * Put an `input_file` part in place of each PDF's note, newest first, while
- * `items` stays within the size membrane refuses a request over. Returns the
- * documents that stay notes. A PDF's text is never serialized here: a history's
- * PDFs together can be longer than a string may be.
+ * `items` stays within the size membrane refuses a request over and its files
+ * within OpenAI's limits. Returns the documents that stay notes. A PDF's text is
+ * never serialized here: a history's PDFs together can be longer than a string
+ * may be.
  */
 export function attachPdfs(items: object[], documents: NotedDocument[], maxSizeBytes = Infinity): NotedDocument[] {
   const pdfs = documents.filter(isPdf);
   if (pdfs.length === 0) return documents;
   const attached = new Set<NotedDocument>();
   let room = requestByteCap() - serializedMessageBytes(items);
+  let fileRoom = OPENAI_FILE_BYTES - inlineFileBytes(items);
   let noRoom = 0;
   for (const pdf of pdfs.reverse()) {
     const { block: { source, filename }, content, at } = pdf;
-    if (source.data.length > room) {
-      noRoom++;
-      continue;
-    }
+    // Decoded and encoded again, so line breaks or a URL-safe alphabet in the block's data don't reach the API.
     const bytes = Buffer.from(source.data, 'base64');
     if (bytes.length > maxSizeBytes) continue;
-    const name = typeof filename === 'string' && filename.trim() ? filename : 'document';
-    const part = { type: 'input_file', filename: /\.pdf$/i.test(name) ? name : `${name}.pdf`, file_data: '' };
-    // Encoded again, so line breaks or a URL-safe alphabet in the block's data don't reach the API.
-    const fileData = `data:application/pdf;base64,${bytes.toString('base64')}`;
-    const added = JSON.stringify(part).length + fileData.length - JSON.stringify(content[at]).length;
-    if (added > room) {
+    // Half a surrogate pair, as a name cut inside an emoji has, isn't valid text for the request's JSON.
+    const name = (typeof filename === 'string' && filename.trim().replace(/\p{Surrogate}/gu, '\uFFFD')) || 'document';
+    const part = {
+      type: 'input_file',
+      filename: /\.pdf$/i.test(name) ? name : `${name}.pdf`,
+      file_data: 'data:application/pdf;base64,',
+    };
+    const added = JSON.stringify(part).length + 4 * Math.ceil(bytes.length / 3) - JSON.stringify(content[at]).length;
+    if (added > room || bytes.length > fileRoom || bytes.length >= OPENAI_FILE_BYTES) {
       noRoom++;
       continue;
     }
-    content[at] = { ...part, file_data: fileData };
+    content[at] = { ...part, file_data: part.file_data + bytes.toString('base64') };
     room -= added;
+    fileRoom -= bytes.length;
     attached.add(pdf);
   }
-  if (noRoom > 0) console.warn(`[membrane] ${noRoom} PDF(s) left as notes: with them the input would pass the request byte cap`);
+  if (noRoom > 0) {
+    console.warn(`[membrane] ${noRoom} PDF(s) left as notes: with them the input would pass the request byte cap or OpenAI's 50 MB limit on files`);
+  }
   return documents.filter((document) => !attached.has(document));
 }

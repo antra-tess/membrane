@@ -83,7 +83,17 @@ A prompt string may seed a parser through `assistantPrefill` without being an as
 
 The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
 
-A document in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A PDF, told by its first bytes, goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. `OpenAIResponsesAPIAdapter` declares it in API mode on OpenAI's own hosts; set `acceptsInputFiles` in its config for another endpoint that takes files, or to `false` for a model that doesn't. A PDF over `media.documents.maxSizeBytes` stays a note, and so does one that would take the input past `MEMBRANE_MAX_REQUEST_BYTES` (28 MiB by default); newer PDFs are placed first, so an older one can become a note as the conversation grows. PDFs in the history go with every request and count toward the model's context window, which membrane doesn't check.
+A document block in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts; set it in the adapter's config to `true` for another endpoint that takes files, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Native `input_file` parts go as given.
+
+A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. Newer PDFs are placed first, without changing message order, so an older one can become a note as the conversation grows.
+
+- **The request cap.** Membrane budgets the formatter's serialized messages in JavaScript string units (`MEMBRANE_MAX_REQUEST_BYTES`, default 28 × 1024²), not the final HTTP body in bytes. If even the notes don't fit, membrane's default size check still rejects the request.
+- **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count. Membrane can't determine the size of files referenced by ID or URL.
+
+Two things aren't checked:
+
+- **Context size.** PDFs in the history go with every request and use input tokens. A byte limit can exclude large files but can't guarantee that even a small PDF fits the model's window.
+- **Damaged files.** Membrane checks the `%PDF-` prefix, not readability. A damaged or password-protected PDF may fail on every replay.
 
 ## Prefill compatibility
 

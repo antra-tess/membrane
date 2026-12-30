@@ -6,10 +6,30 @@ import { OpenAIResponsesAPIAdapter, type OpenAIResponsesAPIAdapterConfig } from 
 import type { MembraneConfig, NormalizedMessage, ProviderAdapter, RoundReport } from '../../src/types/index.js';
 import { FidelityNotes } from '../../src/utils/fidelity.js';
 
-const pdf = (bytes = 15) => Buffer.from('%PDF-1.4\n%%EOF\n'.padEnd(bytes, ' ')).toString('base64');
+/** A one-page PDF that a reader opens, brought to `size` bytes by a comment before its last lines. */
+function pdf(size = 1000): string {
+  const drawing = 'BT /F1 24 Tf 20 40 Td (Hello) Tj ET';
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 99 99]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    `<</Length ${drawing.length}>>stream\n${drawing}\nendstream`,
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+  ];
+  let body = '%PDF-1.4\n';
+  let xref = 'xref\n0 6\n0000000000 65535 f \n';
+  objects.forEach((object, i) => {
+    xref += `${String(body.length).padStart(10, '0')} 00000 n \n`;
+    body += `${i + 1} 0 obj${object}endobj\n`;
+  });
+  const start = `${body}${xref}trailer<</Size 6/Root 1 0 R>>\n%`;
+  const end = `\nstartxref\n${body.length}\n%%EOF\n`;
+  return Buffer.from(start.padEnd(size - end.length, ' ') + end).toString('base64');
+}
+const wrapped = (data: string, width: number) => `\r\n${data.replace(new RegExp(`.{${width}}`, 'g'), '$&\r\n')}`;
 const dataUrl = (data: string) => `data:application/pdf;base64,${data}`;
 const file = (data = pdf(), filename = 'document.pdf') => ({ type: 'input_file', filename, file_data: dataUrl(data) });
-const note = (kb = 0, type = 'application/pdf') => ({ type: 'input_text', text: `[Document: ${type}, ~${kb}KB, not shown to you]` });
+const note = (kb = 1, type = 'application/pdf') => ({ type: 'input_text', text: `[Document: ${type}, ~${kb}KB, not shown to you]` });
 const text = (value: string) => ({ type: 'text', text: value });
 const document = (data = pdf(), mediaType = 'application/pdf', extra: object = {}) =>
   ({ type: 'document', source: { type: 'base64', data, mediaType }, ...extra });
@@ -48,22 +68,25 @@ describe('a document in a user message, built by OpenAIResponsesFormatter', () =
     [' ', 'document.pdf'],
     ['Report', 'Report.pdf'],
     ['Report.PDF', 'Report.PDF'],
+    ['Report.pdf ', 'Report.pdf'],
+    ['cut \ud83d', 'cut \ufffd.pdf'],
   ])('filename %j is sent as %s', (filename, sent) => {
     expect(build([from('User', document(pdf(), 'application/pdf', { filename }))]).parts).toEqual([file(pdf(), sent)]);
   });
 
   it.each([
-    ["in MCP's form", { type: 'document', data: pdf(), mimeType: 'application/pdf' }],
+    ['with top-level data and mimeType', { type: 'document', data: pdf(), mimeType: 'application/pdf' }],
     ['with another label', document(pdf(), 'application/octet-stream')],
-    ['with line breaks in its base64', document(`\n${pdf(90).replace(/.{76}/g, '$&\r\n')}\n`), pdf(90)],
-  ])('a PDF %s goes the same way', (_name, block, data = pdf()) => {
-    expect(build([from('User', block)]).parts).toEqual([file(data)]);
+    ['with line breaks in its base64', document(wrapped(pdf(), 76))],
+    ['with a line break in its first bytes', document(wrapped(pdf(), 4))],
+  ])('a PDF %s goes the same way', (_name, block) => {
+    expect(build([from('User', block)]).parts).toEqual([file()]);
   });
 
   it.each([
     ['another type', document(Buffer.alloc(3072).toString('base64'), 'application/zip'), note(3, 'application/zip')],
-    ['a PDF label on data that is no PDF', document(Buffer.from('plain text').toString('base64')), note()],
-    ['a PDF with no data', document(''), note()],
+    ['a PDF label on data that is no PDF', document(Buffer.from('plain text').toString('base64')), note(0)],
+    ['a PDF with no data', document(''), note(0)],
     ['no source at all', { type: 'document' }, { type: 'input_text', text: '[Document: unknown, not shown to you]' }],
   ])('%s goes as a note, and its message is reported altered', (_name, block, sent) => {
     const { parts, altered } = build([from('User', text('hi')), from('User', block)]);
@@ -83,8 +106,8 @@ describe('a document in a user message, built by OpenAIResponsesFormatter', () =
   });
 
   it('a PDF over maxSizeBytes goes as a note', () => {
-    const { parts, altered } = build([from('User', document(pdf(100))), from('User', document(pdf(101)))], { inputFiles: { maxSizeBytes: 100 } });
-    expect(parts).toEqual([file(pdf(100)), note()]);
+    const { parts, altered } = build([from('User', document(pdf(1000))), from('User', document(pdf(1001)))], { inputFiles: { maxSizeBytes: 1000 } });
+    expect(parts).toEqual([file(pdf(1000)), note()]);
     expect(altered).toEqual([1]);
   });
 });
@@ -92,8 +115,11 @@ describe('a document in a user message, built by OpenAIResponsesFormatter', () =
 describe('PDFs and the request byte cap', () => {
   const warn = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-  it('a PDF is sent when the input with it is exactly at the cap, and noted one over', () => {
-    const messages = [from('User', text('"read"'), document(pdf(3000), 'application/pdf', { filename: 'a "b".pdf' }))];
+  it.each([
+    ['', pdf(3000)],
+    [' with line breaks in its base64', wrapped(pdf(3000), 76)],
+  ])('a PDF%s is sent when the input with it is exactly at the cap, and noted one over', (_name, data) => {
+    const messages = [from('User', text('"read"'), document(data, 'application/pdf', { filename: 'a "b".pdf' }))];
     const full = JSON.stringify(build(messages).items).length;
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(full));
     expect(build(messages).parts[1].type).toBe('input_file');
@@ -124,9 +150,42 @@ describe('PDFs and the request byte cap', () => {
   });
 });
 
+describe("PDFs and OpenAI's 50 MB of files, with the request byte cap raised", () => {
+  const MB = 1_000_000;
+  const kinds = (messages: NormalizedMessage[]) => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(1000 * MB));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { parts, altered } = build(messages);
+    return { kinds: parts.map((part) => part.type), altered: altered.sort() };
+  };
+
+  it('a file under the limit is sent, and one at it is noted', () => {
+    expect(kinds([from('User', document(pdf(50 * MB - 1)))])).toEqual({ kinds: ['input_file'], altered: [] });
+    expect(kinds([from('User', document(pdf(50 * MB)))])).toEqual({ kinds: ['input_text'], altered: [0] });
+  });
+
+  it('the newest files that together stay within the limit are sent, on every turn', () => {
+    const history = [10 * MB, 10 * MB + 1, 20 * MB, 20 * MB].map((bytes) => from('User', document(pdf(bytes))));
+    const sent = ['input_file', 'input_text', 'input_file', 'input_file'];
+    expect(kinds(history)).toEqual({ kinds: sent, altered: [1] });
+    expect(kinds([...history, from('User', text('continue'))])).toEqual({ kinds: [...sent, 'input_text'], altered: [1] });
+  });
+
+  it('the inline files of native items count, and go as given', () => {
+    const inMessage = { type: 'message', role: 'user', content: [file(pdf(20 * MB)), { type: 'input_file', file_id: 'file-1' }] };
+    const call = { type: 'function_call', call_id: 'c', name: 'fetch', arguments: '{}' };
+    const inOutput = { type: 'function_call_output', call_id: 'c', output: [file(pdf(20 * MB))] };
+    const native = { ...from('User', text('')), metadata: { openaiResponsesItems: [inMessage, call, inOutput] } } as NormalizedMessage;
+    const messages = [native, from('User', document(pdf(10 * MB)), document(pdf(10 * MB + 1)))];
+    expect(kinds(messages)).toEqual({ kinds: ['input_file', 'input_file', 'input_file', 'input_text'], altered: [1] });
+    const { items } = build(messages);
+    expect(items[0] === inMessage && items[2] === inOutput).toBe(true);
+  });
+});
+
 describe('a document in a user message, sent by Membrane', () => {
   const api = (config: OpenAIResponsesAPIAdapterConfig = {}) => new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test', ...config });
-  const subscription = () => new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'test' }) });
+  const subscription = (baseURL?: string) => new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'test' }), baseURL });
 
   async function send(adapter: ProviderAdapter, messages: NormalizedMessage[], config: MembraneConfig = {}) {
     let body: any;
@@ -150,12 +209,15 @@ describe('a document in a user message, sent by Membrane', () => {
 
   it.each([
     ["OpenAI's API", () => api({ baseURL: 'https://api.openai.com/v1/' }), true],
+    ["OpenAI's API with its port", () => api({ baseURL: 'https://api.openai.com:443/v1' }), true],
+    ["OpenAI's API on another port", () => api({ baseURL: 'https://api.openai.com:4430/v1' }), false],
     ["OpenAI's regional API", () => api({ baseURL: 'https://eu.api.openai.com/v1' }), true],
     ["OpenAI's API, turned off", () => api({ acceptsInputFiles: false }), false],
     ['another endpoint', () => api({ baseURL: 'http://localhost:11434/v1' }), false],
     ["a host that only starts like OpenAI's", () => api({ baseURL: 'https://api.openai.com.example.net/v1' }), false],
     ['another endpoint, turned on', () => api({ baseURL: 'http://localhost:11434/v1', acceptsInputFiles: true }), true],
-    ['a ChatGPT subscription', subscription, false],
+    ['a ChatGPT subscription', () => subscription(), false],
+    ["a ChatGPT subscription on OpenAI's host", () => subscription('https://api.openai.com/v1'), false],
   ])('%s: the PDF goes as a file or a note, and the round report says which', async (_name, adapter, sent) => {
     const { input, round } = await send(adapter(), [from('User', text('hi')), from('User', text('read'), document())]);
     expect(input[1].content).toEqual([{ type: 'input_text', text: 'read' }, sent ? file() : note()]);
@@ -163,8 +225,17 @@ describe('a document in a user message, sent by Membrane', () => {
   });
 
   it("the config's document limit applies", async () => {
-    const { input } = await send(api(), [from('User', document(pdf(100)), document(pdf(101)))], { media: { documents: { maxSizeBytes: 100 } } });
-    expect(input[0].content).toEqual([file(pdf(100)), note()]);
+    const { input } = await send(api(), [from('User', document(pdf(1000)), document(pdf(1001)))], { media: { documents: { maxSizeBytes: 1000 } } });
+    expect(input[0].content).toEqual([file(pdf(1000)), note()]);
+  });
+
+  it('a request is refused, and not sent without the file, when even the note does not fit', async () => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '1024');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const long = text('a'.repeat(900));
+    expect((await send(api(), [from('User', long)])).input).toHaveLength(1);
+    await expect(send(api(), [from('User', long, document())])).rejects.toThrow('request exceeds the byte cap');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("a caller's native input_file goes as given beside a noted document", async () => {

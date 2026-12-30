@@ -18,8 +18,9 @@ import type { ContentBlock } from '../types/content.js';
  * faithful rendering of harness or attempt blocks, a block moved between
  * provider messages or within one, the participant-name prefix a multiuser
  * conversation puts on a message's text, an image's media type written as
- * its bytes declare it, or a block membrane adds of its own (a synthetic
- * result for a stranded call).
+ * its bytes declare it, a PDF's media type and filename written as an
+ * `input_file` part takes them, or a block membrane adds of its own (a
+ * synthetic result for a stranded call).
  *
  * Raw forms. Some blocks and messages carry the provider-native form they
  * were derived from (a block's `rawItem` or `rawXml`, a message's

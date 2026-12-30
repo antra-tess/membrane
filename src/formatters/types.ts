@@ -99,8 +99,8 @@ export interface BuildOptions {
   /**
    * Set where the request goes to an endpoint that takes `input_file` parts
    * (`ProviderAdapter.acceptsInputFiles`): OpenAIResponsesFormatter then sends
-   * a user message's PDF of up to `maxSizeBytes` as one. Unset, or for any
-   * other document, it sends a note.
+   * a user message's PDF of up to `maxSizeBytes` as one, if the request has
+   * room for it. Unset, or for any other document, it sends a note.
    */
   inputFiles?: { maxSizeBytes?: number };
 
