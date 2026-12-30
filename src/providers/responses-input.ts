@@ -83,11 +83,15 @@ export function normalizeResponsesInput(
   // Where each output item came from, by position: the tool_result block it
   // was converted from, or the item handed in.
   const source: unknown[] = [];
-  // What converting an item already reported, so leaving it out doesn't again.
-  const reported = new Set<unknown>();
-  const report = (block?: unknown) => {
-    reported.add(block);
-    onDropped?.(block);
+  // What converting each item changed, by position. Told to onDropped only if
+  // the item is sent: one left out is reported once, as a whole.
+  const changes: unknown[][] = [];
+  const convert = (from: JsonObject) => {
+    const changed: unknown[] = [];
+    const item = normalizeStandaloneItem(from, (block) => changed.push(block));
+    source[output.length] = from;
+    changes[output.length] = changed;
+    output.push(item);
   };
 
   for (const rawMessage of messages as unknown[]) {
@@ -96,9 +100,7 @@ export function normalizeResponsesInput(
       continue;
     }
     if (rawMessage.type !== 'message' && rawMessage.role === undefined) {
-      const item = normalizeStandaloneItem(rawMessage, report);
-      source[output.length] = rawMessage;
-      output.push(item);
+      convert(rawMessage);
       continue;
     }
 
@@ -147,9 +149,7 @@ export function normalizeResponsesInput(
         output.push(normalizeStandaloneItem(rawBlock, onDropped));
       } else if (rawBlock.type === 'tool_result') {
         flush();
-        const item = normalizeStandaloneItem(rawBlock, report);
-        source[output.length] = rawBlock;
-        output.push(item);
+        convert(rawBlock);
       } else if (rawBlock.type === 'redacted_thinking') {
         flush();
         output.push(reasoningInputItem(rawBlock));
@@ -163,12 +163,13 @@ export function normalizeResponsesInput(
   }
 
   const callLess = continuesEarlier ? new Set<number>() : callLessToolOutputs(output);
-  if (callLess.size === 0) return output as OpenAIResponsesInputItem[];
   return output.filter((item, index) => {
-    if (!callLess.has(index)) return true;
-    const from = source[index] ?? item;
-    if (!reported.has(from)) onDropped?.(from);
-    return false;
+    if (callLess.has(index)) {
+      onDropped?.(source[index] ?? item);
+      return false;
+    }
+    changes[index]?.forEach((block) => onDropped?.(block));
+    return true;
   }) as OpenAIResponsesInputItem[];
 }
 

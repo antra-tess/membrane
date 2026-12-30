@@ -171,20 +171,25 @@ describe('the subscription adapter\'s own conversion of messages in normalized f
     expect(heard[1]).toBe(standalone);
   });
 
-  it('tells onDropped once of a call-less tool_result whose conversion already reported it, in a message or on its own', () => {
+  it('tells onDropped once of a call-less output whose conversion also changed it, in a message or on its own', () => {
     const failed = { ...wireResult('call_7'), is_error: true };
     const lossy = { ...wireResult('call_8'), content: [{ type: 'document' }] };
     const alone = { ...wireResult('call_9'), is_error: true };
+    const notAnImage = () => ({ type: 'input_image', image_url: 'data:image/png;base64,bm90IGFuIGltYWdl' });
+    const native = { type: 'function_call_output', call_id: 'call_6', output: [notAnImage(), notAnImage()] };
     const paired = { ...wireResult('call_1'), is_error: true };
+    const pairedPart = notAnImage();
     const heard: unknown[] = [];
     const items = normalizeResponsesInput([
       { role: 'assistant', content: [wireCall('call_1')] },
       { role: 'user', content: [paired, failed, lossy] },
       alone,
+      native,
+      { type: 'function_call_output', call_id: 'call_1', output: [pairedPart] },
     ] as any, (block) => heard.push(block));
-    expect(items.map((item: any) => item.type)).toEqual(['function_call', 'function_call_output']);
-    expect(heard).toHaveLength(4);
-    [paired, failed, lossy, alone].forEach((block, index) => expect(heard[index]).toBe(block));
+    expect(items.map((item: any) => item.type)).toEqual(['function_call', 'function_call_output', 'function_call_output']);
+    expect(heard).toHaveLength(6);
+    [paired, failed, lossy, alone, native, pairedPart].forEach((block, index) => expect(heard[index]).toBe(block));
   });
 
   it('keeps an output whose call is anywhere in the input, and sends nothing else differently', () => {
