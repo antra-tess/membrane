@@ -396,14 +396,14 @@ const CONTEXT_LENGTH_PATTERN =
  * tokens per min (TPM): Limit N, Requested M. The input or output tokens must
  * be reduced in order to run successfully." Either sentence is enough.
  */
-const REQUEST_OVER_LIMIT_PATTERN = /\brequest too large for (?:(?!\. ).)*\btokens per min|\btokens must be reduced\b/i;
+const REQUEST_OVER_LIMIT_PATTERN = /\brequest too large for (?:(?!\. ).){0,300}\btokens per min|\btokens must be reduced\b/i;
 
 /**
  * Words that make such a message about what is left of the limit, or about an
  * earlier request, which a wait can fix. An ordinary rate limit says "Limit N,
  * Used U, Requested M".
  */
-const PASSING_LIMIT_PATTERN = /\b(?:remaining|left|last|previous|prior|earlier)\b|\bused:? \d/i;
+const PASSING_LIMIT_PATTERN = /\b(?:remaining|left|last|previous|earlier)\b|\bused:? \d/i;
 
 const RATE_LIMIT_PATTERN = /\b429\b|(?<![a-z])rate[ _-]?limit|too many requests/i;
 

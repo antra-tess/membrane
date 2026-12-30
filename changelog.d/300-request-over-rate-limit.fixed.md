@@ -4,4 +4,6 @@
   min (TPM): Limit X, Requested Y. The input or output tokens must be reduced
   in order to run successfully." No wait fixes it, so membrane no longer
   resends it. `httpStatus` stays 429. An ordinary "Rate limit reached" 429 is
-  still retried, and so is the same text in an error inside a stream.
+  still retried, and so is the same text in an error inside a stream. A custom
+  adapter gets this from `errorFromHttpResponse`, or by passing the new
+  `overLimitIsFinal` to `errorFromProviderStatus`.

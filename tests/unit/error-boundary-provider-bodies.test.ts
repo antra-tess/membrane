@@ -18,7 +18,7 @@ import { OpenAIAdapter } from '../../src/providers/openai.js';
 import { BedrockAdapter } from '../../src/providers/bedrock.js';
 import { MembraneError, classifyError } from '../../src/types/errors.js';
 import type { ProviderAdapter, ProviderRequest } from '../../src/types/provider.js';
-import { stubFetchWithSseLines } from '../helpers/sse-fixtures.js';
+import { stubFetchWithRawSse, stubFetchWithSseLines } from '../helpers/sse-fixtures.js';
 
 const request: ProviderRequest = { model: 'zz-model-1', messages: [{ role: 'user', content: 'zz-prompt' }], maxTokens: 16 };
 
@@ -436,6 +436,9 @@ describe('an HTTP 429 for a request larger than the limit itself is context_leng
       'Request too large for the remaining tokens per min. Please try again in 6s.',
       'Request too large for gpt-4.1 on tokens per min (TPM): Limit 30000, Used 25000, Requested 8000.',
       'Your last request too large for gpt-4.1 on tokens per min (TPM) still counts. Please try again in 6s.',
+      'The previous request too large for gpt-4.1 on tokens per min (TPM) still counts.',
+      'The input tokens must be reduced to fit what is left this minute.',
+      'The input tokens must be reduced: earlier requests took most of the limit.',
       'Request too large for this queue. Rate limit reached on tokens per min (TPM). Please try again in 6s.',
       'Request too large, slow down.',
     ]) {
@@ -470,11 +473,15 @@ describe('an HTTP 429 for a request larger than the limit itself is context_leng
   });
 
   it('an error inside a stream is typed as before, whatever status it names', async () => {
+    const streamed = (adapter: ProviderAdapter) => failure({ complete: (r) => adapter.stream(r, { onChunk: () => {} } as never) });
+    const before = { type: 'rate_limit', retryable: true, httpStatus: 429 };
     for (const code of [429, 'rate_limit_exceeded']) {
       stubFetchWithSseLines([JSON.stringify({ error: { code, message: tooLarge } })]);
-      expect(await failure({ complete: (r) => openai().stream(r, { onChunk: () => {} } as never) }), String(code))
-        .toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
+      expect(await streamed(openai()), String(code)).toMatchObject(before);
     }
+    const event = { type: 'error', error: { type: 'rate_limit_error', message: tooLarge } };
+    stubFetchWithRawSse([`event: error\ndata: ${JSON.stringify(event)}\n\n`]);
+    expect(await streamed(anthropic())).toMatchObject(before);
   });
 });
 
