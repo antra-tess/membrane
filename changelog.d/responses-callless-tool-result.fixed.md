@@ -7,10 +7,11 @@
   cut the call.
   - Each output left out is reported: its message counts as altered in the
     round report, and `hooks.onNormalize` hears a new `NormalizeEvent` kind,
-    `orphan_tool_result_dropped`. A TypeScript `switch` that must cover every
-    kind needs it added.
+    `orphan_tool_result_dropped`.
   - A `cacheBreakpoint` on a message whose output is left out marks the last
-    item sent before it, as for a message that sends nothing.
+    item sent before it that isn't marked yet, as for a message that sends
+    nothing. If there is none, nothing is marked, and the cache receipt has one
+    marker fewer.
   - `OpenAIResponsesAPIAdapter` in subscription mode does the same for messages
     a host hands it in normalized form, and reports each output through
     `onContentAltered`. With an API key, the adapter still sends the native
