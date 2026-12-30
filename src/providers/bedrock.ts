@@ -453,7 +453,14 @@ export class BedrockAdapter implements ProviderAdapter {
     }
 
     if (request.tools && request.tools.length > 0) {
-      params.tools = (request.tools as Array<Record<string, any>>).map(t => stripCacheTtl(t));
+      // Sonnet 4.5 on Bedrock refuses a whole request over this field ("Extra
+      // inputs are not permitted"). Without it the tool's input arrives a
+      // finished parameter at a time.
+      const refusesEager = bedrockModelId?.includes('claude-sonnet-4-5') === true;
+      params.tools = (request.tools as Array<Record<string, any>>).map(t => {
+        const { eager_input_streaming, ...tool } = stripCacheTtl(t);
+        return eager_input_streaming === undefined || refusesEager ? tool : { ...tool, eager_input_streaming };
+      });
     }
 
     if ((request as any).thinking) {
@@ -784,8 +791,14 @@ export class BedrockAdapter implements ProviderAdapter {
                   }
                 } else if (eventData.delta?.type === 'input_json_delta' && (eventData.delta as any).partial_json !== undefined) {
                   const blk = contentBlocks[currentBlockIndex] as (typeof contentBlocks)[number] & { partialJson?: string };
+                  const partialJson: unknown = (eventData.delta as any).partial_json;
                   if (blk) {
-                    blk.partialJson = (blk.partialJson ?? '') + (eventData.delta as any).partial_json;
+                    blk.partialJson = (blk.partialJson ?? '') + partialJson;
+                  }
+                  // A tool_use block only: the one kind whose input this
+                  // adapter parses into the block it then reports.
+                  if (typeof partialJson === 'string' && partialJson && blk?.type === 'tool_use') {
+                    callbacks.onToolInputDelta?.(currentBlockIndex, partialJson);
                   }
                 }
               } else if (eventData.type === 'content_block_stop') {

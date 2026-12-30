@@ -55,6 +55,9 @@ export function wireBlocksInOrder(surfaces: WireCacheSurfaces): Array<Record<str
       } else {
         collect(content);
       }
+      // OpenAIResponsesFormatter marks a whole input item.
+      const item = message as Record<string, unknown> | null;
+      if (item?.cache_control) blocks.push(item);
     }
   }
   return blocks;

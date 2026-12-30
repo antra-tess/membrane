@@ -51,6 +51,8 @@ import { CacheKeepalive, type CacheKeepaliveConfig } from '../cache-keepalive.js
  *     takes a `top_p` of 0.99.
  *   - Fable 5.2: measured on 2026-11-09; it refuses `temperature` 0.2,
  *     `top_k` 40 and `top_p` 0.9 with a 400, and takes a `top_p` of 0.99.
+ *   - Opus 5.6 and Sonnet 5.6: not measured. Anthropic's migration guides
+ *     document a 400 on any of the three.
  *   - Mythos 5.1 and Mythos 5.2: not measured. The Fable and Mythos family
  *     always thinks, and with thinking on the API takes no custom
  *     `temperature` or `top_k`.
@@ -60,8 +62,10 @@ const NO_TEMPERATURE_MODELS = [
   'claude-opus-4-8',
   'claude-opus-5',
   'claude-opus-5-5',
+  'claude-opus-5-6',
   'claude-sonnet-5',
   'claude-sonnet-5-5',
+  'claude-sonnet-5-6',
   'claude-haiku-5-5',
   'claude-fable-5',
   'claude-fable-5-1',
