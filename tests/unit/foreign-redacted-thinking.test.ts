@@ -131,6 +131,17 @@ describe.each([
     expect(heard[0]).toBe(theirs);
   });
 
+  it.each([
+    ['a `rawItem` with no type', { rawItem: { id: 'x' } }],
+    ['a `rawItem` of another type', { rawItem: { type: 'redacted_thinking' } }],
+    ['`itemId` and `outputIndex` null', { itemId: null, outputIndex: null }],
+  ])('is still sent as `data` where nothing shows OpenAI made it (%s)', (_shape, fields) => {
+    const heard: unknown[] = [];
+    const built = build(history({ ...ANTHROPIC, ...fields }, text('hello')), (block) => heard.push(block));
+    expect(built.messages[1].content).toEqual([ANTHROPIC, text('hello')]);
+    expect(heard).toEqual([]);
+  });
+
   it('before a tool_use leaves the call first in its turn', () => {
     const built = build(history(OPENAI, CALL), () => {});
     expect(built.messages[1].content).toEqual([CALL]);

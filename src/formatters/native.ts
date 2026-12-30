@@ -705,7 +705,7 @@ export class NativeFormatter implements PrefillFormatter {
         });
       } else if (block.type === 'redacted_thinking') {
         // A redacted_thinking block goes back as it is, with the fields that
-        // tell the adapter whose it is (isOpenAIRedactedThinking).
+        // show the adapter when it's OpenAI's (isOpenAIRedactedThinking).
         result.push({ ...(block as unknown as Record<string, unknown>) });
       } else if (block.type === 'document') {
         hasUnsupportedMedia = true;

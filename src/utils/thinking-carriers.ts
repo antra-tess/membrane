@@ -75,7 +75,7 @@ export function isUnsignedThinking(block: unknown): boolean {
  * Responses adapter puts `rawItem` and `outputIndex` on every one it makes, and
  * `itemId` where the item has an id; Anthropic's has none of them. Any one is
  * enough, since an application that edits a turn may have to remove `rawItem`.
- * A block with none can still be OpenAI's, so its absence says nothing.
+ * A block with none of them can be either provider's.
  */
 export function isOpenAIRedactedThinking(block: unknown): boolean {
   const value = block as { type?: unknown; rawItem?: { type?: unknown } | null; itemId?: unknown; outputIndex?: unknown } | null | undefined;
