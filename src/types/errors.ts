@@ -390,6 +390,17 @@ const NON_RETRYABLE_RATE_LIMIT_CODES = new Set([
 const CONTEXT_LENGTH_PATTERN =
   /context[ _-]?(?:length|limit|window)|maximum context|too many tokens|token limit|(?:prompt|input)(?: is)? too long|exceeds? the maximum number of (?:input )?tokens|input token count/i;
 
+/**
+ * A single request larger than a rate limit's whole allowance, which no wait
+ * fixes. OpenAI sends it as a 429 `rate_limit_exceeded`: "Request too large
+ * for <model> in organization <org> on tokens per min (TPM): Limit N,
+ * Requested M. The input or output tokens must be reduced in order to run
+ * successfully." An ordinary rate limit ("Rate limit reached for <model> …
+ * Limit N, Used U, Requested M. Please try again in 6s.") names a limit and a
+ * requested count too, so neither is read here.
+ */
+const REQUEST_OVER_LIMIT_PATTERN = /\brequest (?:is )?too large\b|\btokens must be reduced\b/i;
+
 const RATE_LIMIT_PATTERN = /\b429\b|(?<![a-z])rate[ _-]?limit|too many requests/i;
 
 const SERVER_STATUS_PATTERN = /\b(500|502|503|504|529)\b/;
@@ -620,7 +631,9 @@ function classifyByStatus(
     return { type: 'auth', retryable: false };
   }
   if (status === 429) {
-    return { type: 'rate_limit', retryable: !NON_RETRYABLE_RATE_LIMIT_CODES.has(normalizedCode) && !terminalQuota };
+    if (NON_RETRYABLE_RATE_LIMIT_CODES.has(normalizedCode) || terminalQuota) return { type: 'rate_limit', retryable: false };
+    if (REQUEST_OVER_LIMIT_PATTERN.test(message)) return { type: 'context_length', retryable: false };
+    return { type: 'rate_limit', retryable: true };
   }
   if (status === 408) return { type: 'timeout', retryable: true };
   if (status === 401 || status === 402 || status === 403) return { type: 'auth', retryable: false };
@@ -834,6 +847,11 @@ function classifyMessage(rawMessage: string, ownText: string = rawMessage): {
   httpStatus?: number;
 } {
   const message = rawMessage.toLowerCase();
+
+  // Before the rate limit: OpenAI's text links to its rate-limits page.
+  if (REQUEST_OVER_LIMIT_PATTERN.test(ownText)) {
+    return { type: 'context_length', retryable: false };
+  }
 
   if (RATE_LIMIT_PATTERN.test(message)) {
     return { type: 'rate_limit', retryable: true, httpStatus: 429 };
