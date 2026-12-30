@@ -22,8 +22,10 @@ const sentText = (value: string) => ({ type: 'input_text', text: value });
 const sentFile = (data = PDF, filename = 'document.pdf') =>
   ({ type: 'input_file', filename, file_data: `data:application/pdf;base64,${data}` });
 const sentImage = { type: 'input_image', image_url: `data:image/png;base64,${PNG}` };
-const PDF_NOTE = sentText('[Document: application/pdf, ~0KB, not shown to you]');
-const MP3_NOTE = sentText('[Audio: audio/mpeg, ~0KB, not shown to you]');
+const PDF_NOTE = '[Document: application/pdf, ~0KB, not shown to you]';
+const MP3_NOTE = '[Audio: audio/mpeg, ~0KB, not shown to you]';
+/** The string form of a result whose blocks are these texts and notes. */
+const sentString = (...values: string[]) => JSON.stringify(values.map(text));
 
 const api = (config: OpenAIResponsesAPIAdapterConfig = {}) => new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test', ...config });
 const subscription = (config: OpenAIResponsesAPIAdapterConfig = {}) =>
@@ -68,7 +70,7 @@ async function send(
   }
   const outputs = body.input.filter((item: any) => item.type === 'function_call_output').map((item: any) => item.output);
   expect(round?.fidelity).toBe('established');
-  return { outputs, altered: [...round!.altered.messages].sort().map((index) => index / 2 - 1) };
+  return { body: JSON.stringify(body), outputs, altered: [...round!.altered.messages].sort().map((index) => index / 2 - 1) };
 }
 
 describe.each([
@@ -76,7 +78,9 @@ describe.each([
   ['OpenAIResponsesFormatter, another endpoint', () => new OpenAIResponsesFormatter(), () => api({ baseURL: 'http://localhost:1/v1' }), false],
   ['OpenAIResponsesFormatter, subscription', () => new OpenAIResponsesFormatter(), subscription, false],
   ['NativeFormatter, subscription', () => new NativeFormatter(), subscription, false],
-  ['NativeFormatter, subscription told it takes files', () => new NativeFormatter(), () => subscription({ acceptsInputFiles: true }), true],
+  ['OpenAIResponsesFormatter, subscription told it takes files', () => new OpenAIResponsesFormatter(), () => subscription({ acceptsInputFiles: true }), true],
+  // The adapter converts this formatter's results itself, with notes only.
+  ['NativeFormatter, subscription told it takes files', () => new NativeFormatter(), () => subscription({ acceptsInputFiles: true }), false],
 ] as const)('media in a tool result: %s', (_name, formatter, adapter, takesFiles) => {
   it(`a PDF goes as a ${takesFiles ? 'file' : 'note'}, audio as a note, with an image beside them or not`, async () => {
     const { outputs, altered } = await send(adapter(), formatter(), [
@@ -85,9 +89,9 @@ describe.each([
       [mp3()],
     ]);
     expect(outputs).toEqual([
-      [sentText('here'), sentImage, takesFiles ? sentFile(PDF, 'plan.pdf') : PDF_NOTE, MP3_NOTE],
-      [sentText('here'), takesFiles ? sentFile() : PDF_NOTE],
-      [MP3_NOTE],
+      [sentText('here'), sentImage, takesFiles ? sentFile(PDF, 'plan.pdf') : sentText(PDF_NOTE), sentText(MP3_NOTE)],
+      takesFiles ? [sentText('here'), sentFile()] : sentString('here', PDF_NOTE),
+      sentString(MP3_NOTE),
     ]);
     expect(altered).toEqual(takesFiles ? [0, 2] : [0, 1, 2]);
   });
@@ -96,7 +100,7 @@ describe.each([
     const { outputs } = await send(adapter(), formatter(), [[
       { type: 'document', data: PDF, mimeType: 'application/pdf' }, { type: 'audio', data: MP3, mimeType: 'audio/mpeg' },
     ]]);
-    expect(outputs).toEqual([[takesFiles ? sentFile() : PDF_NOTE, MP3_NOTE]]);
+    expect(outputs).toEqual([takesFiles ? [sentFile(), sentText(MP3_NOTE)] : sentString(PDF_NOTE, MP3_NOTE)]);
   });
 
   it('text goes byte for byte as it did', async () => {
@@ -105,6 +109,20 @@ describe.each([
     expect(outputs).toEqual(['plain', '[{"type":"text","text":"one"},{"type":"text","text":"\\"two\\""}]']);
     expect(altered).toEqual([]);
   });
+});
+
+it('a server that takes only a string output gets one, the same on every replay, with no base64 in the request', async () => {
+  const other = () => api({ baseURL: 'http://localhost:1/v1' });
+  const history = [[text('here'), pdf(), mp3()]];
+  const first = await send(other(), new OpenAIResponsesFormatter(), history);
+  const replay = await send(other(), new OpenAIResponsesFormatter(), [...history, [mp3()], 'done']);
+  expect(first.outputs).toEqual([sentString('here', PDF_NOTE, MP3_NOTE)]);
+  expect(replay.outputs).toEqual([...first.outputs, sentString(MP3_NOTE), 'done']);
+  expect(replay.altered).toEqual([0, 1]);
+  for (const { body } of [first, replay]) {
+    expect(body).not.toContain(PDF);
+    expect(body).not.toContain(MP3);
+  }
 });
 
 describe('the limits on PDFs', () => {
@@ -127,14 +145,20 @@ describe('the limits on PDFs', () => {
   });
 
   it('a document that is no PDF is noted and reported where files are taken', async () => {
-    for (const [formatter, adapter] of [
-      [new OpenAIResponsesFormatter(), api()],
-      [new NativeFormatter(), subscription({ acceptsInputFiles: true })],
-    ] as const) {
-      const { outputs, altered } = await send(adapter, formatter, [[pdf()], [media('document', base64('PK'), 'application/zip')]]);
-      expect(outputs).toEqual([[sentFile()], [sentText('[Document: application/zip, ~0KB, not shown to you]')]]);
-      expect(altered).toEqual([1]);
-    }
+    const zip = media('document', base64('PK'), 'application/zip');
+    const note = '[Document: application/zip, ~0KB, not shown to you]';
+    const { outputs, altered } = await send(api(), new OpenAIResponsesFormatter(), [[pdf()], [zip], [pdf(), zip]]);
+    expect(outputs).toEqual([[sentFile()], sentString(note), [sentFile(), sentText(note)]]);
+    expect(altered).toEqual([1, 2]);
+  });
+
+  it('what a file part has no place for is reported: an Anthropic title or context, or a raw item beside the PDF', async () => {
+    const { outputs, altered } = await send(api(), new OpenAIResponsesFormatter(), [
+      [pdf()], [pdf(PDF, { title: 'Q3' })], [pdf(PDF, { context: 'in USD' })],
+      [{ ...text(''), rawItem: { type: 'reasoning', id: 'r' } }, pdf()], [text(''), pdf()],
+    ]);
+    expect(outputs.map((output) => output.at(-1))).toEqual(Array(5).fill(sentFile()));
+    expect(altered).toEqual([1, 2, 3]);
   });
 });
 
@@ -145,7 +169,7 @@ describe('responsesToolOutput', () => {
     ['video', media('video', base64('mp4'), 'video/mp4'), 'Video: video/mp4'],
     ['generated image', { type: 'generated_image', data: PNG, mimeType: 'image/png' }, 'Image: image/png'],
   ])('%s: a note, which counts as a loss', (_name, block, said) => {
-    expect(responsesToolOutput([block])).toEqual({ output: [sentText(`[${said}, ~0KB, not shown to you]`)], loses: true });
+    expect(responsesToolOutput([block])).toEqual({ output: sentString(`[${said}, ~0KB, not shown to you]`), loses: true });
   });
 
   it.each([

@@ -1,7 +1,8 @@
 import type { ProviderRequest } from '../types/index.js';
-import type { DocumentContent } from '../types/content.js';
+import type { DocumentContent, TextContent } from '../types/content.js';
 import { inlineDataPlaceholder } from '../formatters/normalize-tool-pairs.js';
-import { attachPdfs, type NotedDocument } from '../utils/document-media.js';
+import { isPdf, type NotedDocument } from '../utils/document-media.js';
+import { isRawItemCarrier } from '../utils/fidelity.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 import type { OpenAIResponsesInputItem } from './openai-responses-api.js';
@@ -15,19 +16,11 @@ function isNormalizedPart(block: unknown): boolean {
   );
 }
 
-/** `inputFiles`: the endpoint takes `input_file` parts, so a tool result's PDF goes as one. */
 export function normalizeResponsesInput(
   messages: ProviderRequest['messages'],
   onDropped?: (block?: unknown) => void,
-  inputFiles = false,
 ): OpenAIResponsesInputItem[] {
   const output: unknown[] = [];
-  const documents: NotedDocument[] = [];
-  const documentResults: JsonObject[] = [];
-  const onDocument = inputFiles
-    ? (document: Omit<NotedDocument, 'index'>, result: JsonObject) =>
-        documents.push({ ...document, index: documentResults.push(result) - 1 })
-    : undefined;
 
   for (const rawMessage of messages as unknown[]) {
     if (!isObject(rawMessage)) {
@@ -35,7 +28,7 @@ export function normalizeResponsesInput(
       continue;
     }
     if (rawMessage.type !== 'message' && rawMessage.role === undefined) {
-      output.push(normalizeStandaloneItem(rawMessage, onDropped, onDocument));
+      output.push(normalizeStandaloneItem(rawMessage, onDropped));
       continue;
     }
 
@@ -84,7 +77,7 @@ export function normalizeResponsesInput(
         output.push(normalizeStandaloneItem(rawBlock, onDropped));
       } else if (rawBlock.type === 'tool_result') {
         flush();
-        output.push(normalizeStandaloneItem(rawBlock, onDropped, onDocument));
+        output.push(normalizeStandaloneItem(rawBlock, onDropped));
       } else if (rawBlock.type === 'redacted_thinking') {
         flush();
         output.push(reasoningInputItem(rawBlock));
@@ -97,15 +90,10 @@ export function normalizeResponsesInput(
     flush();
   }
 
-  for (const { index } of attachPdfs(output as object[], documents)) onDropped?.(documentResults[index]);
   return output as OpenAIResponsesInputItem[];
 }
 
-function normalizeStandaloneItem(
-  item: JsonObject,
-  onDropped?: (block?: unknown) => void,
-  onDocument?: (document: Omit<NotedDocument, 'index'>, result: JsonObject) => void,
-): unknown {
+function normalizeStandaloneItem(item: JsonObject, onDropped?: (block?: unknown) => void): unknown {
   if (item.type === 'tool_use') {
     if (item.input !== undefined && !isObject(item.input)) onDropped?.(item);
     return {
@@ -116,7 +104,7 @@ function normalizeStandaloneItem(
     };
   }
   if (item.type === 'tool_result') {
-    const { output, loses } = responsesToolOutput(item.content, onDocument && ((document) => onDocument(document, item)));
+    const { output, loses } = responsesToolOutput(item.content);
     // A function_call_output has no error flag, so a failed result reads as a plain one.
     if (loses || item.isError === true || item.is_error === true) onDropped?.(item);
     return {
@@ -148,22 +136,31 @@ function reasoningInputItem(block: JsonObject): unknown {
  * Responses accepts a `function_call_output`'s `output` as a string or as an
  * array of input_text / input_image / input_file parts. Stringified media
  * reaches the model as base64 text: no vision, and about a token per two
- * characters. So an image goes as its part and other inline media as a note,
- * while content without media keeps its string form, and with it its cache.
+ * characters. So an image goes as its part, and a document, audio or video
+ * block with inline data as a note.
  *
- * `onDocument` gets each document's note, for a caller that puts a PDF in its
- * place (`attachPdfs`) and reports the rest. Without it, `loses` covers them.
+ * The array is only for an image or a PDF that may go as a file. Other content
+ * keeps its string form, since some compatible servers take only a string.
+ *
+ * `onPdf` is for a caller that puts a PDF in place of its note (`attachPdfs`)
+ * and reports the ones that stay notes. Without it a PDF is noted as any
+ * document is, and `loses` covers it.
  */
 export function responsesToolOutput(
   content: unknown,
-  onDocument?: (document: Omit<NotedDocument, 'index'>) => void,
+  onPdf?: (document: Omit<NotedDocument, 'index'>) => void,
 ): { output: unknown; loses: boolean } {
   if (typeof content === 'string') return { output: content, loses: false };
   if (!Array.isArray(content)) return { output: JSON.stringify(content ?? null), loses: false };
+  const mayGoAsFile = (block: JsonObject) =>
+    onPdf !== undefined && block.type === 'document' && isPdf(block as unknown as DocumentContent);
   if (!content.some((block) => isObject(block) &&
-    (block.type === 'image' || block.type === 'input_image' || inlineDataPlaceholder(block) !== undefined))) {
+    (block.type === 'image' || block.type === 'input_image' || mayGoAsFile(block)))) {
     return {
-      output: JSON.stringify(content),
+      output: JSON.stringify(content.map((block) => {
+        const note = isObject(block) ? inlineDataPlaceholder(block) : undefined;
+        return note === undefined ? block : { type: 'text', text: note };
+      })),
       loses: content.some((block) =>
         typeof block !== 'string' && !(isObject(block) && (block.type === 'text' || block.type === 'input_text'))),
     };
@@ -176,6 +173,7 @@ export function responsesToolOutput(
     } else if (!isObject(block)) {
       loses = true;
     } else if (block.type === 'text') {
+      if (isRawItemCarrier(block as unknown as TextContent)) loses = true;
       parts.push({ type: 'input_text', text: asString(block.text) });
     } else if (block.type === 'image') {
       const part = responsesImagePart(block);
@@ -188,11 +186,12 @@ export function responsesToolOutput(
       if (part !== block) loses = true;
       parts.push(part);
     } else {
-      const note = inlineDataPlaceholder(block);
-      if (note !== undefined && block.type === 'document' && onDocument) {
-        onDocument({ block: block as unknown as DocumentContent, content: parts, at: parts.length });
+      if (mayGoAsFile(block)) {
+        onPdf!({ block: block as unknown as DocumentContent, content: parts, at: parts.length });
+        // Text on Anthropic's form of a document, which a file part has no place for.
+        if (block.title || block.context) loses = true;
       } else loses = true;
-      parts.push({ type: 'input_text', text: note ?? JSON.stringify(block) });
+      parts.push({ type: 'input_text', text: inlineDataPlaceholder(block) ?? JSON.stringify(block) });
     }
   }
   return { output: parts, loses };

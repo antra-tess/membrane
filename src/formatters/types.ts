@@ -100,7 +100,8 @@ export interface BuildOptions {
    * Set where the request goes to an endpoint that takes `input_file` parts
    * (`ProviderAdapter.acceptsInputFiles`): OpenAIResponsesFormatter then sends
    * a PDF of up to `maxSizeBytes` in a user message or a tool result as one, if
-   * the request has room for it. Unset, or for any other document, it sends a note.
+   * the request has room for it. Unset, or for any other document, it sends a
+   * note, except that one with no inline base64 in a tool result stays as JSON.
    */
   inputFiles?: { maxSizeBytes?: number };
 

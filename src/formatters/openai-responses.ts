@@ -88,7 +88,8 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * items in its place, and native items are never rewritten.
  *
  * A document in a user message or a tool result goes as a note, or as an
- * `input_file` part if it is a PDF and `BuildOptions.inputFiles` is set.
+ * `input_file` part if it is a PDF and `BuildOptions.inputFiles` is set. One
+ * in a tool result with no inline base64, such as a link, stays there as JSON.
  *
  * A message's cacheBreakpoint goes as `cache_control` on a copy of the last item
  * up to its end. That isn't a Responses field: the adapter turns it into the
@@ -132,7 +133,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       let pendingParts: ContentBlock[] = [];
       const flushPending = () => {
         if (pendingParts.length === 0) return;
-        items.push(...this.convertBlocks(message, pendingParts, options.assistantParticipant, onDocument, onAltered));
+        items.push(...this.convertBlocks(message, pendingParts, options.assistantParticipant, onDocument, options.inputFiles !== undefined, onAltered));
         pendingParts = [];
       };
 
@@ -192,6 +193,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
     blocks: ContentBlock[],
     assistantParticipant: string,
     onDocument: (document: Omit<NotedDocument, 'index'>) => void,
+    takesFiles: boolean,
     onAltered?: () => void,
   ): NativeItem[] {
     const isAssistant = message.participant === assistantParticipant;
@@ -242,7 +244,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       } else if (block.type === 'tool_result') {
         flushMessage();
         // A function_call_output has no error flag, so a failed result reads as a plain one.
-        const { output, loses } = responsesToolOutput(block.content, onDocument);
+        const { output, loses } = responsesToolOutput(block.content, takesFiles ? onDocument : undefined);
         if (loses || block.isError) onAltered?.();
         out.push({
           type: 'function_call_output',

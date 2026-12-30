@@ -202,9 +202,9 @@ export interface ProviderAdapter {
 
   /** Whether this adapter's endpoint takes a file in an OpenAI Responses
    * `input_file` part. Where it isn't declared true, OpenAIResponsesFormatter
-   * sends a PDF in a user message or a tool result as a note: an endpoint that refuses the part
-   * would refuse every later request with the PDF in its history. Decorators
-   * must forward this capability, or the note is sent. */
+   * sends a PDF in a user message or a tool result as a note: an endpoint that
+   * refuses the part would refuse every later request with the PDF in its
+   * history. Decorators must forward this capability, or the note is sent. */
   readonly acceptsInputFiles?: boolean;
 
   /** Whether this adapter sends a mid-conversation `role: 'system'` message,

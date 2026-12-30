@@ -20,7 +20,7 @@ export function responsesDocumentNote(block: DocumentContent): { type: 'input_te
 }
 
 /** Told by its first bytes, as images are: a file the API refuses fails every later request too. */
-function isPdf({ block: { source } }: NotedDocument): boolean {
+export function isPdf({ source }: DocumentContent): boolean {
   return source?.type === 'base64' && typeof source.data === 'string' &&
     Buffer.from(source.data.slice(0, 64), 'base64').toString('latin1').startsWith('%PDF-');
 }
@@ -50,7 +50,7 @@ function inlineFileBytes(items: object[]): number {
  * may be.
  */
 export function attachPdfs(items: object[], documents: NotedDocument[], maxSizeBytes = Infinity): NotedDocument[] {
-  const pdfs = documents.filter(isPdf);
+  const pdfs = documents.filter(({ block }) => isPdf(block));
   if (pdfs.length === 0) return documents;
   const attached = new Set<NotedDocument>();
   let room = requestByteCap() - serializedMessageBytes(items);

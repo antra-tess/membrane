@@ -133,7 +133,8 @@ export interface OpenAIResponsesAPIAdapterConfig {
   /** API base URL (defaults to the selected mode's endpoint). */
   baseURL?: string;
   /** Whether the endpoint takes `input_file` parts, so that a PDF in a user
-   * message or a tool result goes as a file and not as a note (`ProviderAdapter.acceptsInputFiles`).
+   * message or a tool result goes as a file and not as a note, where
+   * OpenAIResponsesFormatter builds the input (`ProviderAdapter.acceptsInputFiles`).
    * Defaults to true in API mode on OpenAI's own hosts, and to false for a
    * subscription or any other baseURL. Set false to send notes only, for PDFs
    * already in the history too. */
@@ -435,7 +436,6 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     return normalizeResponsesInput(
       converted,
       onContentAltered && ((block?: unknown) => onContentAltered(handedIn(block))),
-      this.acceptsInputFiles,
     );
   }
 
