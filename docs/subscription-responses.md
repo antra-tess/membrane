@@ -50,16 +50,14 @@ subscription compatibility path also accepts normalized maintenance text,
 images, tool calls/results, and encrypted reasoning blocks. API mode retains its
 existing verbatim native-input contract. Subscription mode honors per-request formatter overrides, retaining names in
 multi-participant maintenance calls. API mode keeps its native-input formatter
-guard. Decorators must forward `requiresNativeResponsesInput` and
-`usageCacheConvention` so these contracts survive wrapping. Both modes share output reconstruction,
+guard. Decorators must forward `requiresNativeResponsesInput`,
+`acceptsInputFiles` and `usageCacheConvention` so these contracts survive wrapping. Both modes share output reconstruction,
 terminal-event validation, nested SSE error classification, and multiline SSE
 parsing. Nonempty terminal output takes precedence over accumulated stream items.
 
-It isn't known whether this endpoint accepts an `input_file` part, so
-subscription mode sends a document in a user message as a short note. It does
-the same with a native `input_file` in a message that holds a PDF as a base64
-`data:` URL. Any other native `input_file`, one in a tool output included, goes
-as given.
+It isn't known whether this endpoint takes `input_file` parts, so in
+subscription mode `OpenAIResponsesFormatter` sends a PDF in a user message as a
+note unless the adapter's config sets `acceptsInputFiles: true`.
 
 Both modes declare cache-inclusive provider usage. Direct adapter callers see
 OpenAI's inclusive `inputTokens`; Membrane converts that to disjoint fresh and

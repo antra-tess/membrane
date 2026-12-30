@@ -98,7 +98,8 @@ export interface MediaConfig {
   };
   
   documents?: {
-    /** Maximum document size */
+    /** Maximum document size in bytes. Read only for the PDFs OpenAIResponsesFormatter
+     * sends: a larger one goes as a note. No limit by default. */
     maxSizeBytes: number;
   };
   

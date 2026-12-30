@@ -96,6 +96,14 @@ export interface BuildOptions {
    */
   anthropicServerBlocks?: boolean;
 
+  /**
+   * Set where the request goes to an endpoint that takes `input_file` parts
+   * (`ProviderAdapter.acceptsInputFiles`): OpenAIResponsesFormatter then sends
+   * a user message's PDF of up to `maxSizeBytes` as one. Unset, or for any
+   * other document, it sends a note.
+   */
+  inputFiles?: { maxSizeBytes?: number };
+
   /** Custom content for the synthetic user message when first message is assistant role.
    *  In prefill formatters: defaults to '<cmd>cat untitled.txt</cmd>' with a CLI simulation
    *  system prompt when no system prompt is configured, or '[Start]' when a system prompt is set.

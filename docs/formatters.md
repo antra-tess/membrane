@@ -83,7 +83,7 @@ A prompt string may seed a parser through `assistantPrefill` without being an as
 
 The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
 
-A base64 PDF in a user message goes as an `input_file` part, named by the block's `filename` or `document.pdf`. Any other document goes as a note (`[Document: <type>, ~<n>KB, not shown to you]`), as does data labelled as a PDF with no PDF header. If the input would pass membrane's request byte cap (`MEMBRANE_MAX_REQUEST_BYTES`), the oldest PDFs become notes until it fits. A note counts as an alteration in the round report. In subscription mode the adapter sends every PDF in a message as a note (see `subscription-responses.md`).
+A document in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A PDF, told by its first bytes, goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. `OpenAIResponsesAPIAdapter` declares it in API mode on OpenAI's own hosts; set `acceptsInputFiles` in its config for another endpoint that takes files, or to `false` for a model that doesn't. A PDF over `media.documents.maxSizeBytes` stays a note, and so does one that would take the input past `MEMBRANE_MAX_REQUEST_BYTES` (28 MiB by default); newer PDFs are placed first, so an older one can become a note as the conversation grows. PDFs in the history go with every request and count toward the model's context window, which membrane doesn't check.
 
 ## Prefill compatibility
 

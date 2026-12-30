@@ -3,7 +3,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { nativeInputForRequest, normalizeResponsesInput, takesCacheBreakpoints, withCacheBreakpoints, withoutCacheMarkers } from './responses-input.js';
 import { blockHandedIn, convertMcpMedia } from '../utils/mcp-media.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
-import { withoutInlinePdfs } from '../utils/document-media.js';
 import { fetchWithCredentials, type CredentialResolver } from './credentials.js';
 import { assertMessagePrefillSupported } from './request-capabilities.js';
 
@@ -133,6 +132,11 @@ export interface OpenAIResponsesAPIAdapterConfig {
   sessionId?: string;
   /** API base URL (defaults to the selected mode's endpoint). */
   baseURL?: string;
+  /** Whether the endpoint takes `input_file` parts, so that a PDF in a user
+   * message goes as a file and not as a note (`ProviderAdapter.acceptsInputFiles`).
+   * Defaults to true in API mode on OpenAI's own hosts, and to false for a
+   * subscription or any other baseURL. */
+  acceptsInputFiles?: boolean;
   /** Optional OpenAI organization ID. */
   organization?: string;
   /** Optional OpenAI project ID. */
@@ -180,8 +184,8 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
   readonly name: string = 'openai-responses-api';
   /**
    * Carries native input items verbatim, and reports what it can't: what
-   * subscription-mode normalization leaves out or changes (a PDF goes as a
-   * note there), and, in either mode, a native input_image whose data: URL holds no image the API
+   * subscription-mode normalization leaves out or changes, and, in either
+   * mode, a native input_image whose data: URL holds no image the API
    * accepts, which goes as the placeholder.
    */
   readonly reportsContentAlterations = true;
@@ -198,6 +202,7 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
   private readonly credentials?: CredentialResolver;
   private readonly subscription: boolean;
   readonly requiresNativeResponsesInput: boolean;
+  readonly acceptsInputFiles: boolean;
   private fastMode: boolean;
   private readonly onFastModeFallback?: (serviceTier: string) => void;
   private warnedFastFallback = false;
@@ -220,6 +225,8 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     this.sessionId = config.sessionId ?? randomUUID();
     this.apiKey = config.apiKey ?? process.env.OPENAI_API_KEY ?? '';
     this.baseURL = (config.baseURL ?? (this.subscription ? 'https://chatgpt.com/backend-api/codex' : 'https://api.openai.com/v1')).replace(/\/$/, '');
+    this.acceptsInputFiles = config.acceptsInputFiles
+      ?? (!this.subscription && /^https:\/\/([a-z]+\.)?api\.openai\.com(\/|$)/i.test(this.baseURL));
     this.organization = config.organization;
     this.project = config.project;
     this.defaultMaxTokens = config.defaultMaxTokens ?? 4096;
@@ -484,9 +491,6 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     responsesRequest.store = false;
     responsesRequest.include = this.mergeEncryptedReasoningInclude(responsesRequest.include);
     if (this.subscription) {
-      // It isn't known whether this backend takes an input_file, and one it
-      // refused would fail every later request with the file in its history.
-      responsesRequest.input = withoutInlinePdfs(responsesRequest.input, onContentAltered);
       for (const key of ['temperature', 'top_p', 'top_k', 'max_output_tokens', 'max_tokens', 'max_completion_tokens']) {
         delete responsesRequest[key];
       }

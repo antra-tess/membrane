@@ -1955,6 +1955,7 @@ export class Membrane {
       maxParticipantsForStop,
       contextPrefix: request.contextPrefix,
       prefillUserMessage: request.prefillUserMessage,
+      ...(this.adapter.acceptsInputFiles === true ? { inputFiles: this.config.media?.documents ?? {} } : {}),
       anthropicServerBlocks: this.adapter.replaysAnthropicServerBlocks === true,
       ...(fidelity ? { fidelity } : {}),
     });

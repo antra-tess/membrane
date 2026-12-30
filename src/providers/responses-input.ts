@@ -1,5 +1,4 @@
 import type { ProviderRequest } from '../types/index.js';
-import { responsesDocumentNote } from '../utils/document-media.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 import type { OpenAIResponsesInputItem } from './openai-responses-api.js';
@@ -10,7 +9,6 @@ function isNormalizedPart(block: unknown): boolean {
   return isObject(block) && (
     ['text', 'image', 'tool_use', 'tool_result', 'redacted_thinking'].includes(asString(block.type))
     || carriesAnthropicServerBlock(block)
-    || block.type === 'document'
   );
 }
 
@@ -79,9 +77,6 @@ export function normalizeResponsesInput(
       } else if (rawBlock.type === 'redacted_thinking') {
         flush();
         output.push(reasoningInputItem(rawBlock));
-      } else if (rawBlock.type === 'document') {
-        if (role !== 'assistant') parts.push(responsesDocumentNote(rawBlock));
-        onDropped?.(rawBlock);
       } else {
         const part = nativePart(rawBlock);
         if (part !== rawBlock) onDropped?.(rawBlock);
