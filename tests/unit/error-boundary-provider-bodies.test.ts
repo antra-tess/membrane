@@ -15,12 +15,10 @@ import { AnthropicAdapter } from '../../src/providers/anthropic.js';
 import { GeminiAdapter } from '../../src/providers/gemini.js';
 import { OpenRouterAdapter } from '../../src/providers/openrouter.js';
 import { OpenAIAdapter } from '../../src/providers/openai.js';
-import { OpenAIResponsesAPIAdapter } from '../../src/providers/openai-responses-api.js';
 import { BedrockAdapter } from '../../src/providers/bedrock.js';
 import { MembraneError, classifyError } from '../../src/types/errors.js';
-import type { ProviderRequest } from '../../src/types/provider.js';
-import { chunkFrame, streamBody } from '../helpers/bedrock-event-stream.js';
-import { stubFetchWithRawSse, stubFetchWithSseLines } from '../helpers/sse-fixtures.js';
+import type { ProviderAdapter, ProviderRequest } from '../../src/types/provider.js';
+import { stubFetchWithSseLines } from '../helpers/sse-fixtures.js';
 
 const request: ProviderRequest = { model: 'zz-model-1', messages: [{ role: 'user', content: 'zz-prompt' }], maxTokens: 16 };
 
@@ -382,13 +380,13 @@ describe('a 429 for a quota no retry can outlast is not retryable', () => {
   });
 });
 
-describe('a 429 for a request larger than the limit itself is context_length', () => {
+describe('an HTTP 429 for a request larger than the limit itself is context_length', () => {
   const link = 'Visit https://platform.openai.com/account/rate-limits to learn more.';
   const tooLarge =
-    'Request too large for gpt-4o in organization org-zz on tokens per min (TPM): Limit 30000, Requested 45000. ' +
+    'Request too large for gpt-4.1 in organization org-zz on tokens per min (TPM): Limit 30000, Requested 45000. ' +
     `The input or output tokens must be reduced in order to run successfully. ${link}`;
   const reached =
-    'Rate limit reached for gpt-4o in organization org-zz on tokens per min (TPM): Limit 30000, Used 25000, ' +
+    'Rate limit reached for gpt-4.1 in organization org-zz on tokens per min (TPM): Limit 30000, Used 25000, ' +
     `Requested 8000. Please try again in 6s. ${link}`;
   const openai429 = (message: string) => ({ error: { message, type: 'tokens', param: null, code: 'rate_limit_exceeded' } });
   const routed429 = (message: string) => ({
@@ -400,111 +398,83 @@ describe('a 429 for a request larger than the limit itself is context_length', (
   });
   const openai = () => new OpenAIAdapter({ apiKey: 'zz-key-openai' });
   const openrouter = () => new OpenRouterAdapter({ apiKey: 'zz-key-openrouter' });
+  const anthropic = () => new AnthropicAdapter({ apiKey: 'zz-key-anthropic', cacheKeepalive: { enabled: false } });
 
-  async function streamFailure(adapter: OpenAIAdapter | OpenAIResponsesAPIAdapter, frame: unknown): Promise<MembraneError> {
-    stubFetchWithSseLines([JSON.stringify(frame)]);
-    return streamRejection(adapter);
-  }
-
-  async function streamRejection(adapter: { stream(request: ProviderRequest, callbacks: never): Promise<unknown> }): Promise<MembraneError> {
-    const error = await adapter.stream(request, { onChunk: () => {} } as never).then(() => undefined, (thrown) => thrown);
+  const call = {
+    messages: [{ participant: 'User', content: [{ type: 'text' as const, text: 'zz-prompt' }] }],
+    config: { model: 'zz-model-1', maxTokens: 16 },
+  };
+  /** The error a call through Membrane ends with, and how often it was sent. */
+  async function outcome(adapter: ProviderAdapter, entry: 'complete' | 'stream' = 'complete') {
+    const membrane = new Membrane(adapter, { retry: { retryDelayMs: 1, maxRetryDelayMs: 1 } });
+    const error = await membrane[entry](call).then(() => undefined, (thrown) => thrown);
     expect(error).toBeInstanceOf(MembraneError);
-    return error as MembraneError;
+    const { type, retryable, httpStatus, retryAfterMs } = error as MembraneError;
+    return { type, retryable, httpStatus, retryAfterMs, sends: vi.mocked(fetch).mock.calls.length };
   }
+  const final = { type: 'context_length', retryable: false, httpStatus: 429, sends: 1 };
+  const retried = { type: 'rate_limit', retryable: true, httpStatus: 429, sends: 5 };
 
-  it('openai: "Request too large", as an HTTP 429', async () => {
-    stubHttpFailure(429, openai429(tooLarge));
-    expect(await failure(openai())).toMatchObject({
-      type: 'context_length', retryable: false, httpStatus: 429, providerErrorCode: 'rate_limit_exceeded',
-    });
-  });
-
-  it('either sentence alone is enough', async () => {
-    for (const message of [
-      'Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 45000.',
-      'Limit 30000, Requested 45000. The input or output tokens must be reduced in order to run successfully.',
-    ]) {
-      stubHttpFailure(429, openai429(message));
-      expect(await failure(openai()), message).toMatchObject({ type: 'context_length', retryable: false });
+  it('either sentence is final, sent once; "Rate limit reached" is sent again', async () => {
+    for (const entry of ['complete', 'stream'] as const) {
+      for (const message of [
+        tooLarge,
+        'Request too large for gpt-4.1 on tokens per min (TPM): Limit 30000, Requested 45000.',
+        'Limit 30000, Requested 45000. The input or output tokens must be reduced in order to run successfully.',
+      ]) {
+        stubHttpFailure(429, openai429(message));
+        expect(await outcome(openai(), entry), message).toMatchObject(final);
+      }
+      stubHttpFailure(429, openai429(reached));
+      expect(await outcome(openai(), entry)).toMatchObject(retried);
     }
   });
 
-  it('openai: "Rate limit reached" stays a retryable rate limit', async () => {
-    stubHttpFailure(429, openai429(reached));
-    expect(await failure(openai())).toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
+  it("a message about what is left of the limit, an earlier request, or another limit is sent again", async () => {
+    for (const message of [
+      'Request too large for remaining token budget this minute. Limit 30000, Used 25000, Requested 8000.',
+      'Request too large for the remaining tokens per min. Please try again in 6s.',
+      'Request too large for gpt-4.1 on tokens per min (TPM): Limit 30000, Used 25000, Requested 8000.',
+      'Your last request too large for gpt-4.1 on tokens per min (TPM) still counts. Please try again in 6s.',
+      'Request too large for this queue. Rate limit reached on tokens per min (TPM). Please try again in 6s.',
+      'Request too large, slow down.',
+    ]) {
+      stubHttpFailure(429, openai429(message));
+      expect(await outcome(openai()), message).toMatchObject(retried);
+    }
   });
 
   it('openrouter: the upstream body in metadata.raw decides', async () => {
     stubHttpFailure(429, routed429(tooLarge));
-    expect(await failure(openrouter())).toMatchObject({ type: 'context_length', retryable: false });
+    expect(await outcome(openrouter())).toMatchObject(final);
     stubHttpFailure(429, routed429(reached));
-    expect(await failure(openrouter())).toMatchObject({ type: 'rate_limit', retryable: true });
+    expect(await outcome(openrouter())).toMatchObject(retried);
   });
 
-  it('a billing code still decides first', async () => {
+  it('a billing code still decides first, and an echoed request is not read', async () => {
     stubHttpFailure(429, { error: { code: 'insufficient_quota', message: tooLarge } });
-    expect(await failure(openai())).toMatchObject({ type: 'rate_limit', retryable: false });
+    expect(await outcome(openai())).toMatchObject({ type: 'rate_limit', retryable: false, sends: 1 });
+    stubHttpFailure(429, { error: { code: 'rate_limit_exceeded', details: [{ request: tooLarge }] } });
+    expect(await outcome(openai())).toMatchObject(retried);
   });
 
-  it('in a stream, with a rate-limit code and with no code or status', async () => {
-    const responses = () => new OpenAIResponsesAPIAdapter({ apiKey: 'zz-key-openai' });
-    const failed = (message: string) => ({
-      type: 'response.failed',
-      response: { id: 'resp_zz', status: 'failed', output: [], error: { code: 'rate_limit_exceeded', message } },
-    });
-    expect(await streamFailure(responses(), failed(tooLarge))).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
-    expect(await streamFailure(responses(), failed(reached))).toMatchObject({ type: 'rate_limit', retryable: true });
-    for (const type of ['tokens', undefined]) {
-      expect(await streamFailure(openai(), { error: { type, message: tooLarge } })).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
-      expect(await streamFailure(openai(), { error: { type, message: reached } })).toMatchObject({ type: 'rate_limit', retryable: true });
+  it("anthropic: final, unless the server says to retry: then a rate limit, with the wait it states", async () => {
+    const body = (message: string) => ({ type: 'error', error: { type: 'rate_limit_error', message } });
+    const advice = { 'content-type': 'application/json', 'x-should-retry': 'true' };
+    stubHttpFailure(429, body(tooLarge));
+    expect(await outcome(anthropic())).toMatchObject(final);
+    stubHttpFailure(429, body(tooLarge), advice);
+    expect(await outcome(anthropic())).toMatchObject(retried);
+    stubHttpFailure(429, body(`${tooLarge} Please retry after 120 seconds.`), advice);
+    expect(await outcome(anthropic())).toMatchObject({ type: 'rate_limit', retryable: true, retryAfterMs: 120_000, sends: 1 });
+  });
+
+  it('an error inside a stream is typed as before, whatever status it names', async () => {
+    for (const code of [429, 'rate_limit_exceeded']) {
+      stubFetchWithSseLines([JSON.stringify({ error: { code, message: tooLarge } })]);
+      expect(await failure({ complete: (r) => openai().stream(r, { onChunk: () => {} } as never) }), String(code))
+        .toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
     }
-  });
-
-  it('membrane sends it once, and "Rate limit reached" again', async () => {
-    const membrane = new Membrane(openai(), { retry: { retryDelayMs: 1, maxRetryDelayMs: 1 } });
-    const call = {
-      messages: [{ participant: 'User', content: [{ type: 'text' as const, text: 'zz-prompt' }] }],
-      config: { model: 'zz-model-1', maxTokens: 16 },
-    };
-    for (const [message, type, sends] of [[tooLarge, 'context_length', 1], [reached, 'rate_limit', 5]] as const) {
-      stubHttpFailure(429, openai429(message));
-      await expect(membrane.complete(call)).rejects.toMatchObject({ type });
-      expect(fetch).toHaveBeenCalledTimes(sends);
-    }
-  });
-
-  it('a plain Error carrying only the text', () => {
-    expect(classifyError(new Error(`429 ${tooLarge}`))).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
-    expect(classifyError(new Error(`429 ${reached}`))).toMatchObject({ type: 'rate_limit', retryable: true });
-    const bare = classifyError(new Error('Request too large for gpt-4o'));
-    expect(bare).toMatchObject({ type: 'context_length', retryable: false });
-    expect(bare.httpStatus).toBeUndefined();
-    expect(classifyError(new Error('503 upstream unavailable; request too large'))).toMatchObject({ type: 'server', retryable: true });
-  });
-
-  it("bedrock: a stream error's own message decides, not a request it echoes", async () => {
-    const bedrock = (error: object) => {
-      const body = streamBody([chunkFrame({ type: 'error', error })]);
-      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, body })));
-      return streamRejection(new BedrockAdapter({ accessKeyId: 'zz-key', secretAccessKey: 'zz-secret', region: 'us-east-1' }));
-    };
-    const echo = { type: 'rate_limit_error', details: [{ request: tooLarge }] };
-    expect(await bedrock(echo)).toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
-    expect(await bedrock({ ...echo, Message: reached })).toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
-    expect(await bedrock({ type: 'rate_limit_error', message: tooLarge })).toMatchObject({ type: 'context_length', retryable: false, httpStatus: 429 });
-    expect(await bedrock({ type: 'rate_limit_error', code: 'zz_code', message: reached }), 'its type gives the status')
-      .toMatchObject({ type: 'rate_limit', retryable: true, httpStatus: 429 });
-  });
-
-  it("anthropic: a stream error's own message decides, not a request it echoes", async () => {
-    const anthropic = (error: object) => {
-      stubFetchWithRawSse([`event: error\ndata: ${JSON.stringify({ type: 'error', error })}\n\n`]);
-      return streamRejection(new AnthropicAdapter({ apiKey: 'zz-key-anthropic' }));
-    };
-    const message = 'Request too large for zz-model-1';
-    expect(await anthropic({ type: 'zz_unmapped', message: 'request failed', details: [{ request: message }] }))
-      .toMatchObject({ type: 'unknown', retryable: false, providerErrorCode: 'zz_unmapped' });
-    expect(await anthropic({ type: 'zz_unmapped', message })).toMatchObject({ type: 'context_length', retryable: false });
   });
 });
 

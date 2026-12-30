@@ -1153,6 +1153,8 @@ export class AnthropicAdapter implements ProviderAdapter {
         body: error.error,
         message,
         retryAfterMs: this.parseRetryAfter(error),
+        // A 429 the server says to retry stays a rate limit, with its stated wait.
+        overLimitIsFinal: error.headers?.get?.('x-should-retry') !== 'true',
         rawError: error,
         rawRequest,
       });
@@ -1183,9 +1185,6 @@ export class AnthropicAdapter implements ProviderAdapter {
       if (gw.includes('overloaded')) {
         return serverError(message, 529, error, rawRequest);
       }
-      // A stream's error event. errorFromThrown would read the SDK's rendering
-      // of the whole event, which can echo the request.
-      if (error.status === undefined) return classified;
     }
 
     return errorFromThrown(error, rawRequest, this.client.baseURL);
