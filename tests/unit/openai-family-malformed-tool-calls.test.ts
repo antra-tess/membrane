@@ -28,6 +28,7 @@ describe.each(adapters)('%s malformed tool_calls entries', (_name, adapter) => {
     expect(response.usage).toMatchObject({ inputTokens: 7, outputTokens: 3 });
     expect(response.stopReason).toBe('tool_use');
     expect(response.providerStopReason).toBe('tool_calls');
+    expect(response.skippedToolCalls).toBe(1);
   });
 
   it('complete: a well-formed call beside malformed ones is kept and stops with tool_use', async () => {

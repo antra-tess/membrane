@@ -172,6 +172,60 @@ describe('OpenRouter malformed tool_calls entries', () => {
     expect(response.skippedToolCalls).toBe(1);
   });
 
+  // R2-1: the count is of lost calls, not of fragments that carry nothing.
+  const head = { index: 0, id: 'c1', type: 'function', function: { name: 'noop', arguments: '' } };
+  const args = { index: 0, function: { arguments: '{"a":1}' } };
+  it.each([
+    ['empty arguments between the pieces', [head, { index: 0, function: { arguments: '' } }, args]],
+    ['an empty function object between the pieces', [head, { index: 0, type: 'function', function: {} }, args]],
+    ['a null entry between the pieces', [head, null, args]],
+    ['an empty fragment before the call', [{ index: 0, function: { arguments: '' } }, head, args]],
+    ['a null entry before the call', [null, head, args]],
+  ])('stream: %s is not a skipped call', async (_label, fragments) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(fragments.map((tc, i) =>
+      JSON.stringify({ choices: [{ delta: { tool_calls: [tc] }, finish_reason: i === fragments.length - 1 ? 'tool_calls' : null }], usage }),
+    ))));
+    const response = await new OpenRouterAdapter({ apiKey: 'test' }).stream(
+      { messages: [{ role: 'user', content: 'hello' }], model: 'test-model', maxTokens: 128 } as any,
+      { onChunk: () => {} },
+    );
+    expect(response.content).toEqual([{ type: 'tool_use', id: 'c1', name: 'noop', input: { a: 1 } }]);
+    expect(response.skippedToolCalls ?? 0).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  // R2-3: a streamed name that is not a string drops the call, so it is counted.
+  it.each([
+    ['a numeric name', [{ index: 0, id: 'c1', function: { name: 5, arguments: '{}' } }], 1],
+    ['an unusable index on a named call', [{ index: 'x', id: 'c1', function: { name: 'noop', arguments: '{}' } }], 1],
+    ['two pieces of one call under an unusable index', [{ index: 'x', id: 'c1', function: { name: 'noop' } }, { index: 'x', id: 'c1', function: { arguments: '{}' } }], 1],
+    ['two empty fragments of one slot that never became a call', [{ index: 0 }, { index: 0 }], 1],
+  ])('stream: %s is counted', async (_label, toolCalls, count) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      JSON.stringify({ choices: [{ delta: { content: 'x', tool_calls: toolCalls }, finish_reason: 'tool_calls' }], usage }),
+    ])));
+    const response = await new OpenRouterAdapter({ apiKey: 'test' }).stream(
+      { messages: [{ role: 'user', content: 'hello' }], model: 'test-model', maxTokens: 128 } as any,
+      { onChunk: () => {} },
+    );
+    expect(response.content).toEqual([{ type: 'text', text: 'x' }]);
+    expect(response.skippedToolCalls).toBe(count);
+  });
+
+  // R2-2: through Membrane a skip is logged by the adapter and by Membrane.
+  it('membrane.complete: one skip logs the adapter line and the membrane line', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: 'x', tool_calls: [{}] }, finish_reason: 'tool_calls' }],
+      usage,
+    }))));
+    const membrane = new Membrane(new OpenRouterAdapter({ apiKey: 'test' }), { formatter: new NativeFormatter() });
+    await membrane.complete(request());
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
   // R1-3: a named call with no string id gets one.
   it('complete: a named call without an id is minted a call_N id that does not collide', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

@@ -177,8 +177,12 @@ export interface StreamedToolCall {
  * compatible servers are reported to leave it out (antra-tess/membrane#159).
  */
 export function streamedToolCalls(provider = 'openai'): { add(entry: unknown): void; calls(): StreamedToolCall[]; skipped(): number } {
+  // Lost calls only: an entry that carries nothing is judged once the stream is over,
+  // because it may continue a call that opens before or after it.
   let discarded = 0;
-  let nameless = 0;
+  const unplaced = new Set<unknown>();
+  const empty: (number | undefined)[] = [];
+  let skipped = 0;
   const indexed: StreamedToolCall[][] = [];
   const unindexed: StreamedToolCall[] = [];
   const byId = new Map<unknown, StreamedToolCall>();
@@ -187,13 +191,13 @@ export function streamedToolCalls(provider = 'openai'): { add(entry: unknown): v
   return {
     add(entry) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-        discarded++;
+        empty.push(undefined);
         return;
       }
       const tc = entry as { index?: unknown; id?: unknown; function?: { name?: unknown; arguments?: unknown } };
       const name = tc.function?.name;
       if (!tc.id && !name && !tc.function?.arguments) {
-        discarded++;
+        empty.push(streamIndex(tc.index));
         return;
       }
       const another = (c: StreamedToolCall): boolean => !!name && !!c.function.name && name !== c.function.name;
@@ -202,7 +206,10 @@ export function streamedToolCalls(provider = 'openai'): { add(entry: unknown): v
       if (tc.index !== undefined && tc.index !== null) {
         const index = streamIndex(tc.index);
         if (index === undefined) {
-          discarded++;
+          // It names a call that cannot be placed, counted once per id; bare arguments are a stray piece.
+          if (tc.id) unplaced.add(tc.id);
+          else if (name) discarded++;
+          else empty.push(undefined);
           return;
         }
         slot = indexed[index] ??= [];
@@ -230,13 +237,22 @@ export function streamedToolCalls(provider = 'openai'): { add(entry: unknown): v
       if (tc.function?.arguments) call.function.arguments += tc.function.arguments;
       current = call;
     },
-    skipped: () => discarded + nameless,
+    skipped: () => skipped,
     calls() {
       // A call that never got a name cannot run: drop it before ids are minted, so it costs no id and no second warning.
       const placed = [...Object.values(indexed).flat(), ...unindexed];
-      const all = placed.filter((c) => c.function.name !== '');
-      nameless = placed.length - all.length;
-      if (discarded + nameless > 0) console.warn(`[membrane:${provider}] skipped tool_calls entry: expected a non-empty string function.name`);
+      const all = placed.filter(hasToolName);
+      // An empty entry is a lost call only when nothing opened where it could belong:
+      // its own slot, or anywhere for one without an index. A slot counts once.
+      const slots = new Set<number>();
+      let alone = 0;
+      for (const index of empty) {
+        if (index === undefined) alone += placed.length ? 0 : 1;
+        else if (!indexed[index]?.length) slots.add(index);
+      }
+      const lost = [...unplaced].filter((id) => !byId.has(id)).length;
+      skipped = discarded + lost + (placed.length - all.length) + alone + slots.size;
+      if (skipped > 0) console.warn(`[membrane:${provider}] skipped tool_calls entry: expected a non-empty string function.name`);
       // A tool result names its call by id alone, so every call comes back under an id of its own.
       const taken = new Set(all.map((c) => c.id));
       const seen = new Set<string>();

@@ -271,7 +271,8 @@ export interface ToolUseWithEndTurnAnomaly {
  * nothing ran for them. The round keeps the provider's own stop reason: a
  * `tool_use` stop with no `tool_use` block runs nothing. A host that gates on
  * the stop reason can retry or re-prompt on this entry instead of finding the
- * drop in a log.
+ * drop in a log. Results built without per-round anomalies (XML-mode streams
+ * and aborted responses) do not carry it.
  */
 export interface ToolCallsSkippedAnomaly {
   kind: 'tool_calls_skipped';
