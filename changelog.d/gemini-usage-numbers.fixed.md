@@ -1,0 +1,1 @@
+- Gemini: a `usageMetadata` count that isn't a finite number (a string from a proxy or a Gemini-compatible server) is no longer concatenated into `outputTokens` / `inputTokens` and passed on as a string; it is read as absent, as the OpenAI-shaped adapters read theirs (#283).
