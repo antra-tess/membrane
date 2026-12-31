@@ -1,0 +1,1 @@
+- When the API's server-side fallback takes over mid-stream, the Anthropic adapter reports the model that answered and that attempt's token counts, not the declining model's. The declined attempt is billed too, and no cost membrane computes includes it. Its counts are in `raw.usage.iterations`, each entry to be priced at its own model's rates.
