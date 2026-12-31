@@ -1424,6 +1424,7 @@ describe('normalizeToolPairs', () => {
 describe('PREFIX_REWRITING_NORMALIZE_EVENT_KINDS', () => {
   it('holds exactly the repairs that rewrite prefix bytes', () => {
     expect([...PREFIX_REWRITING_NORMALIZE_EVENT_KINDS].sort()).toEqual([
+      'orphan_tool_result_dropped',
       'orphan_tool_result_textified',
       'stray_tool_result_textified',
       'synthetic_pending_result',

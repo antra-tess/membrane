@@ -13,7 +13,7 @@ import type {
   StreamEmission,
   StreamParser,
 } from './types.js';
-import { responsesToolOutput } from '../providers/responses-input.js';
+import { callLessToolOutputs, responsesToolOutput } from '../providers/responses-input.js';
 
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
@@ -84,10 +84,15 @@ export function responsesRawItemKey(rawItem: { type?: unknown; id?: unknown }): 
  * carried when its items are. Within a message, blocks whose items share a
  * type and id are one item, sent once; a block whose item differs under the
  * same key isn't carried. Everything else is converted to Responses input
- * items in its place, and native items are never rewritten.
+ * items in its place, and native items are never rewritten. A function or
+ * custom tool output, native or converted, whose call isn't in the input is
+ * left out, and its message reported altered (callLessToolOutputs), unless it
+ * comes after a compaction item, the input holds an `item_reference`, or the
+ * request continues an earlier response
+ * (`BuildOptions.continuesEarlierResponse`).
  *
  * A message's cacheBreakpoint goes as `cache_control` on a copy of the last item
- * up to its end. That isn't a Responses field: the adapter turns it into the
+ * sent up to its end. That isn't a Responses field: the adapter turns it into the
  * breakpoint its API takes, or removes it.
  */
 export class OpenAIResponsesFormatter implements PrefillFormatter {
@@ -101,22 +106,29 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
   buildMessages(messages: NormalizedMessage[], options: BuildOptions): BuildResult {
     messages = convertMcpMedia(messages);
     const items: NativeItem[] = [];
+    // The message each item came from, by position, so a left-out output
+    // reports its own.
+    const from: number[] = [];
+    const push = (index: number, pushed: readonly NativeItem[]) => {
+      for (const item of pushed) {
+        from.push(index);
+        items.push(item);
+      }
+    };
+    // The last item up to the end of each message with a cacheBreakpoint, by
+    // position. Placed once it's known which outputs are left out.
+    const marks: number[] = [];
     let hasImportedItems = false;
 
     for (let index = 0; index < messages.length; index++) {
       const message = messages[index]!;
       const onAltered = options.fidelity ? () => options.fidelity!.alter(index) : undefined;
       const markEnd = () => {
-        if (!message.cacheBreakpoint || options.promptCaching === false) return;
-        // A message that sent nothing falls back to an earlier item. Skipping one
-        // already marked keeps a marker per mark, which receipts are matched by.
-        let index = items.length - 1;
-        while (index >= 0 && items[index]!.cache_control) index--;
-        if (index >= 0) items[index] = { ...items[index]!, cache_control: { type: 'ephemeral' } };
+        if (message.cacheBreakpoint && options.promptCaching !== false) marks.push(items.length - 1);
       };
       const nativeItems = message.metadata?.[OPENAI_RESPONSES_ITEMS_METADATA_KEY];
       if (Array.isArray(nativeItems)) {
-        items.push(...nativeItems as NativeItem[]);
+        push(index, nativeItems as NativeItem[]);
         hasImportedItems = true;
         markEnd();
         continue;
@@ -126,7 +138,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       let pendingParts: ContentBlock[] = [];
       const flushPending = () => {
         if (pendingParts.length === 0) return;
-        items.push(...this.convertBlocks(message, pendingParts, options.assistantParticipant, onAltered));
+        push(index, this.convertBlocks(message, pendingParts, options.assistantParticipant, onAltered));
         pendingParts = [];
       };
 
@@ -146,7 +158,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
         const key = responsesRawItemKey(rawItem);
         const sent = seenRawItems.get(key);
         if (!sent) {
-          items.push(rawItem);
+          push(index, [rawItem]);
           seenRawItems.set(key, rawItem);
         } else if (sent !== rawItem && JSON.stringify(sent) !== JSON.stringify(rawItem)) {
           onAltered?.();
@@ -156,16 +168,31 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
       markEnd();
     }
 
+    const callLess = options.continuesEarlierResponse ? new Set<number>() : callLessToolOutputs(items);
+    for (let at of marks) {
+      // A message that sends nothing, or whose output is left out, falls back to
+      // an earlier item. Skipping one already marked keeps a marker per mark,
+      // which receipts are matched by.
+      while (at >= 0 && (callLess.has(at) || items[at]!.cache_control)) at--;
+      if (at >= 0) items[at] = { ...items[at]!, cache_control: { type: 'ephemeral' } };
+    }
+    const sent = items.filter((item, index) => {
+      if (!callLess.has(index)) return true;
+      options.onNormalize?.({ kind: 'orphan_tool_result_dropped', toolUseId: item.call_id as string });
+      options.fidelity?.alter(from[index]!);
+      return false;
+    });
+
     // `instructions` is a request field apart from the input items, so sending
     // it again doesn't change the input prefix or its caching.
     const hasImportedSystemItem = hasImportedItems ||
-      items.some(item =>
+      sent.some(item =>
         (item.type === 'message' || item.type === undefined) &&
         ((item as { role?: unknown }).role === 'developer' ||
           (item as { role?: unknown }).role === 'system'));
 
     return {
-      messages: items as unknown as BuildResult['messages'],
+      messages: sent as unknown as BuildResult['messages'],
       systemContent: hasImportedSystemItem ? undefined : options.systemPrompt,
       stopSequences: options.additionalStopSequences ?? [],
       nativeTools: options.tools?.map(tool => ({

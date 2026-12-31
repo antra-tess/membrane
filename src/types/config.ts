@@ -138,6 +138,11 @@ export interface MembraneHooks {
    * stream, a round whose hook changed either argument, and every later
    * round after an in-place change, reports `fidelity: 'unknown'`
    * (`RoundReport`).
+   *
+   * The hook sees the input after `OpenAIResponsesFormatter` has left out the
+   * tool outputs whose call isn't in it. To continue an earlier response, put
+   * `previous_response_id` or `conversation` in the request's `providerParams`,
+   * which keeps those outputs; added here, it doesn't bring them back.
    */
   beforeRequest?: (
     request: NormalizedRequest,
@@ -181,8 +186,9 @@ export interface MembraneHooks {
    * request as built, with no new build. A hook that throws fails the build,
    * before anything is sent. A promise it returns isn't awaited, so its
    * rejection is the caller's to handle. Only NativeFormatter's builds
-   * normalize, AnthropicXmlFormatter's native mode included; the XML,
-   * completions and Responses builds report none.
+   * normalize, AnthropicXmlFormatter's native mode included. The Responses
+   * build reports `orphan_tool_result_dropped` alone, for each tool output
+   * it leaves out; the XML and completions builds report none.
    */
   onNormalize?: (event: NormalizeEvent) => void;
 }

@@ -34,6 +34,7 @@ const NORMALIZE_EVENT_REWRITES_PREFIX: Record<NormalizeEvent['kind'], boolean> =
   synthetic_pending_result: true,
   orphan_tool_result_textified: true,
   stray_tool_result_textified: true,
+  orphan_tool_result_dropped: true,
   pending_in_flight: false,
   leading_user_synthesized: false,
 };

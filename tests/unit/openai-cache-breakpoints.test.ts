@@ -10,6 +10,7 @@ const text = (value: string) => ({ type: 'text' as const, text: value });
 const user = (value: string, cacheBreakpoint = false) => ({ participant: 'user', content: [text(value)], cacheBreakpoint });
 const agent = (value: string, cacheBreakpoint = false) => ({ participant: 'Codex', content: [text(value)], cacheBreakpoint });
 const result = (value: unknown, cacheBreakpoint = false, id = 'c1') => ({ participant: 'user', content: [{ type: 'tool_result', toolUseId: id, content: value }], cacheBreakpoint });
+const call = (id: string) => ({ type: 'function_call', call_id: id, name: 'read', arguments: '{}' });
 const native = (items: unknown[], cacheBreakpoint = false) => ({ participant: 'user', content: [], metadata: { [OPENAI_RESPONSES_ITEMS_METADATA_KEY]: items }, cacheBreakpoint });
 
 function freeze<T>(value: T): T {
@@ -57,9 +58,9 @@ describe('OpenAI cache breakpoints', () => {
   });
 
   it('marks a string tool output or string content as a one-part array', async () => {
-    const { input } = await send([native([{ role: 'developer', content: 'rules' }], true), result('seen', true)]);
+    const { input } = await send([native([{ role: 'developer', content: 'rules' }], true), native([call('c1')]), result('seen', true)]);
     expect(input[0]).toEqual({ role: 'developer', content: [{ type: 'input_text', text: 'rules', prompt_cache_breakpoint: BP }] });
-    expect(input[1].output).toEqual([{ type: 'input_text', text: 'seen', prompt_cache_breakpoint: BP }]);
+    expect(input[2].output).toEqual([{ type: 'input_text', text: 'seen', prompt_cache_breakpoint: BP }]);
   });
 
   it('keeps a native breakpoint already there, with its lifetime', async () => {
@@ -75,10 +76,10 @@ describe('OpenAI cache breakpoints', () => {
 
   it.each([['gpt-5.4', false], ['gpt-5', false], ['o3', false], ['gpt-5.6-sol', true]] as const)(
     'sends %s (subscription: %s) the body it gets without marks', async (model, subscription) => {
-      const history = (mark: boolean) => [user('a', mark), agent('b', mark), result('r', mark)];
+      const history = (mark: boolean) => [user('a', mark), agent('b', mark), native([call('c1')]), result('r', mark)];
       const { body } = await send(history(true), { model, subscription });
       expect(body).toEqual((await send(history(false), { model, subscription })).body);
-      expect(body.input[2].output).toBe('r');
+      expect(body.input[3].output).toBe('r');
     });
 
   it.each(['gpt-5.6-sol', 'gpt-6', 'gpt-6.3-astra'])('sends them to %s', async (model) => {
@@ -105,22 +106,79 @@ describe('OpenAI cache breakpoints', () => {
 
   it('marks the last part with content when an empty one follows it', async () => {
     const parts = [{ type: 'input_text', text: 'long' }, { type: 'input_text', text: '' }];
-    const { input } = await send([native([{ role: 'user', content: parts }], true), native([{ type: 'function_call_output', call_id: 'c', output: parts }], true)]);
-    for (const got of [input[0].content, input[1].output]) expect(got).toEqual([{ ...parts[0], prompt_cache_breakpoint: BP }, parts[1]]);
+    const { input } = await send([native([{ role: 'user', content: parts }], true), native([call('c'), { type: 'function_call_output', call_id: 'c', output: parts }], true)]);
+    for (const got of [input[0].content, input[2].output]) expect(got).toEqual([{ ...parts[0], prompt_cache_breakpoint: BP }, parts[1]]);
   });
 
   it.each([['', 'a string'], [[{ type: 'input_text', text: '' }], 'a part']])('never marks an empty tool output (%j, %s)', async (output) => {
-    const { input } = await send([user('a'), native([{ type: 'function_call_output', call_id: 'c', output }], true)]);
+    const { input } = await send([user('a'), native([call('c'), { type: 'function_call_output', call_id: 'c', output }], true)]);
     expect(marked(input)).toEqual([0]);
-    expect(input[1].output).toEqual(output);
+    expect(input[2].output).toEqual(output);
   });
 
   it.each([
     ['the call a tool output answers', { type: 'function_call_output', call_id: 'a', output: [{ type: 'input_text', text: 'r' }] }, { call_id: 'b' }],
     ['a reasoning item', { type: 'reasoning', summary: [], content: [], encrypted_content: 'a' }, { encrypted_content: 'b' }],
   ])('hashes %s', async (_name, item, change) => {
-    const hash = async (first: object) => (await send([native([first]), user('end', true)])).markers[0].prefixHash;
+    const hash = async (first: object) => (await send([native([call('a'), call('b'), first]), user('end', true)])).markers[0].prefixHash;
     expect(await hash(item)).toBe(await hash(item));
     expect(await hash({ ...item, ...change })).not.toBe(await hash(item));
+  });
+});
+
+describe('a cache breakpoint on a tool output left out because its call isn\'t in the input', () => {
+  const orphan = { type: 'function_call_output', call_id: 'gone', output: 'zz-gone' };
+
+  it.each([
+    ['converted', result('zz-gone', true, 'gone')],
+    ['native', native([orphan], true)],
+  ])('marks the item before it, and the receipt describes what was sent (%s)', async (_name, leftOut) => {
+    const got = await send([user('a'), user('b'), leftOut, user('c')]);
+    expect(got.input.map((item) => item.content[0].text)).toEqual(['a', 'b', 'c']);
+    expect(marked(got.input)).toEqual([1]);
+    expect(got.counted).toBe(1);
+    expect(got.markers).toEqual((await send([user('a'), user('b', true), user('c')])).markers);
+  });
+
+  it('keeps one receipt marker per mark when the item before is marked already', async () => {
+    const got = await send([user('0'), user('a', true), result('zz-gone', true, 'gone'), user('b', true)]);
+    expect(marked(got.input)).toEqual([0, 1, 2]);
+    expect(got.markers).toHaveLength(3);
+  });
+
+  it('passes over it for a mark on a later message that sends nothing', async () => {
+    const nothing = { ...agent('', true), content: [{ type: 'thinking', thinking: 'x' }] };
+    const got = await send([user('a'), result('zz-gone', false, 'gone'), nothing, user('b')]);
+    expect(marked(got.input)).toEqual([0]);
+    expect(got.markers).toHaveLength(1);
+  });
+
+  it('marks what else its message sends', async () => {
+    const got = await send([user('a'), { ...user('b', true), content: [text('b'), ...result('zz-gone', false, 'gone').content] }, user('c')]);
+    expect(marked(got.input)).toEqual([1]);
+    expect(got.markers).toHaveLength(1);
+  });
+
+  it('marks and reports none when nothing is sent before it', async () => {
+    const got = await send([result('zz-gone', true, 'gone'), user('a')]);
+    expect(marked(got.input)).toEqual([]);
+    expect(got.markers).toEqual([]);
+  });
+
+  it('stays on an output that is sent since it follows a compaction item', async () => {
+    const got = await send([native([{ type: 'compaction', encrypted_content: 'x' }]), result('kept', true, 'gone')]);
+    expect(marked(got.input)).toEqual([1]);
+    expect(got.markers).toHaveLength(1);
+  });
+
+  it('subscription mode tells the host of the marked item it handed in, not a copy', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 400 })));
+    const item = { ...orphan, cache_control: { type: 'ephemeral' } };
+    const heard: unknown[] = [];
+    await new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 't' }) }).complete(
+      { model: 'gpt-5.6-sol', maxTokens: 10, messages: [item] } as any, { onContentAltered: (block) => heard.push(block) },
+    ).catch(() => undefined);
+    expect(heard).toHaveLength(1);
+    expect(heard[0]).toBe(item);
   });
 });
