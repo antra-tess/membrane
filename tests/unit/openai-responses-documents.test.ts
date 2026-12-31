@@ -39,7 +39,7 @@ function build(messages: NormalizedMessage[], options: Partial<BuildOptions> = {
   const fidelity = new FidelityNotes();
   const items = new OpenAIResponsesFormatter()
     .buildMessages(messages, { participantMode: 'multiuser', assistantParticipant: 'Agent', fidelity, ...options }).messages as any[];
-  return { items, parts: items.flatMap((item) => item.content ?? []), altered: [...fidelity.altered] };
+  return { items, parts: items.flatMap((item) => item?.content ?? []), altered: [...fidelity.altered] };
 }
 
 afterEach(() => {
@@ -109,6 +109,11 @@ describe('a document in a user message, built by OpenAIResponsesFormatter', () =
     const { parts, altered } = build([from('User', document(pdf(1000))), from('User', document(pdf(1001)))], { inputFiles: { maxSizeBytes: 1000 } });
     expect(parts).toEqual([file(pdf(1000)), note()]);
     expect(altered).toEqual([1]);
+  });
+
+  it('a native item that is not an object passes through beside a PDF', () => {
+    const odd = { ...from('User', text('')), metadata: { openaiResponsesItems: [null] } } as NormalizedMessage;
+    expect(build([odd, from('User', document())]).items).toEqual([null, { type: 'message', role: 'user', content: [file()] }]);
   });
 });
 
@@ -180,6 +185,44 @@ describe("PDFs and OpenAI's 50 MB of files, with the request byte cap raised", (
     expect(kinds(messages)).toEqual({ kinds: ['input_file', 'input_file', 'input_file', 'input_text'], altered: [1] });
     const { items } = build(messages);
     expect(items[0] === inMessage && items[2] === inOutput).toBe(true);
+  });
+});
+
+describe('PDFs beside a tool output left out because its call isn\'t in the input', () => {
+  const leftOut = (data: string, cacheBreakpoint = false) => ({
+    ...from('User', text('')), cacheBreakpoint,
+    metadata: { openaiResponsesItems: [{ type: 'function_call_output', call_id: 'gone', output: [file(data)] }] },
+  }) as NormalizedMessage;
+
+  it("its inline file takes none of OpenAI's 50 MB", () => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '1000000000');
+    const { items, altered } = build([leftOut(pdf(45_000_000)), from('User', document(pdf(10_000_000)))]);
+    expect(items.map((item) => item.content.map((part: any) => part.type))).toEqual([['input_file']]);
+    expect(altered).toEqual([0]);
+  });
+
+  it('it takes none of the request byte cap', () => {
+    const only = [from('User', document(pdf(3000)))];
+    const { items } = build(only);
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(JSON.stringify(items).length));
+    expect(items[0].content).toEqual([file(pdf(3000))]);
+    expect(build([leftOut(pdf(3000)), ...only]).items).toEqual(items);
+  });
+
+  it('its cacheBreakpoint goes to the PDF\'s message before it, which still gets its file', () => {
+    const { items, altered } = build([from('User', document()), leftOut(pdf(), true), from('User', text('next'))]);
+    expect(items).toEqual([
+      { type: 'message', role: 'user', content: [file()], cache_control: { type: 'ephemeral' } },
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'next' }] },
+    ]);
+    expect(altered).toEqual([1]);
+  });
+
+  it('a document beside it in one message keeps its note', () => {
+    const orphan = { type: 'tool_result', toolUseId: 'gone', content: 'zz-gone' };
+    const { items, altered } = build([from('User', orphan, document(), orphan)], {});
+    expect(items).toEqual([{ type: 'message', role: 'user', content: [note()] }]);
+    expect(altered).toEqual([0]);
   });
 });
 

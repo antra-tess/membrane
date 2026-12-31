@@ -26,6 +26,24 @@ and existing environment-based authentication retain their existing behavior;
 a static environment token cannot refresh itself. Applications must opt in and
 supply a credential source that can actually read or refresh a newer token.
 
+If the application can replace the token while a call runs, return a `tag` with
+it to tell whose quota an `onRateLimitHeaders` report shows:
+
+```typescript
+const adapter = new AnthropicAdapter({
+  credentials: () => ({ token: current.token, tag: current.accountName }),
+  onRateLimitHeaders: ({ headers, credentialTag }) => {
+    if (credentialTag === current.accountName) showQuota(headers);
+  },
+});
+```
+
+Read the token and its tag together, with no `await` between them. The report
+carries the tag of the credential its own request was sent with, so a 401 and
+the resend after it can carry different ones. The tag isn't sent to the provider,
+and it shouldn't hold a secret. An `authToken` callback returns only a token, so its
+reports carry no tag.
+
 Each SDK operation gets an isolated client with Membrane's shared resolver
 seam at its HTTP boundary. It resolves for
 each network attempt, including cache-keepalive replay, refreshes once after an

@@ -4,6 +4,7 @@ export {
   fromAnthropicContent,
   type AnthropicAdapterConfig,
   type DynamicHeadersContext,
+  type RateLimitHeadersReport,
 } from './anthropic.js';
 
 export { flattenRootSchemaUnion } from './anthropic-tool-schema.js';

@@ -85,18 +85,18 @@ The Responses formatter owns its provider-native input-item representation, incl
 
 A document block in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts; set it in the adapter's config to `true` for another endpoint that takes files, in messages and in tool outputs, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Neither this setting nor the limits below change native items: their `input_file` parts go as given.
 
-A document in a tool result follows the same rules, in the call's `output`, except that one with no inline base64, such as a link or a text document, stays there as its block's JSON. Inline audio, video and generated images there go as notes of the same kind (`[Audio: …]`).
+A document in a tool result follows the same rules, in the call's `output`, except that one with no inline base64, such as a link or a text document, stays there as its block's JSON. Inline audio, video and generated images there go as notes of the same kind (`[Audio: …]`). A result left out because its call isn't in the input sends none of these, and its files count toward no limit.
 
 A result that is a string goes as it is. An array of blocks goes as an array of parts if it holds an image, or a PDF where files are taken, even one that the limits below then leave a note. Any other array goes as a string, since some compatible servers take nothing else: its JSON, with a text block holding the note in place of each media block. (For a cache breakpoint on GPT-5.6 or later, the adapter makes a string into a one-part array.)
 
-The round report counts a message you supply as altered when a tool result in it has a note, or a PDF with an Anthropic `title` or `context`, which isn't sent. It has no entry for the tool-result messages membrane builds from `provideToolResults`.
+The round report counts a message you supply as altered when a tool result in it is left out, or has a note, or a PDF with an Anthropic `title` or `context`, which isn't sent. It has no entry for the tool-result messages membrane builds from `provideToolResults`.
 
 This starts with a document block that reaches the formatter. A host that turns a channel attachment into text first sends only that text.
 
 A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. Newer PDFs are placed first, without changing message order, so an older one can become a note as the conversation grows.
 
 - **The request cap.** Membrane budgets the formatter's serialized messages in JavaScript string units (`MEMBRANE_MAX_REQUEST_BYTES`, default 28 × 1024²), not the final HTTP body in bytes. If even the notes don't fit, membrane's default size check still rejects the request.
-- **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count. Membrane can't determine the size of files referenced by ID or URL.
+- **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count, except in a left-out tool output. Membrane can't determine the size of files referenced by ID or URL.
 
 Two things aren't checked:
 

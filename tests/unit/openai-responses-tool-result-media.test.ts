@@ -4,8 +4,9 @@ import { NativeFormatter } from '../../src/formatters/native.js';
 import { OpenAIResponsesFormatter } from '../../src/formatters/openai-responses.js';
 import type { PrefillFormatter } from '../../src/formatters/types.js';
 import { OpenAIResponsesAPIAdapter, type OpenAIResponsesAPIAdapterConfig } from '../../src/providers/openai-responses-api.js';
-import { responsesToolOutput } from '../../src/providers/responses-input.js';
+import { normalizeResponsesInput, responsesToolOutput } from '../../src/providers/responses-input.js';
 import type { MembraneConfig, NormalizedMessage, RoundReport } from '../../src/types/index.js';
+import { FidelityNotes } from '../../src/utils/fidelity.js';
 
 const base64 = (value: string) => Buffer.from(value).toString('base64');
 const PDF = base64('%PDF-1.4 a tool made this');
@@ -159,6 +160,64 @@ describe('the limits on PDFs', () => {
     ]);
     expect(outputs.map((output) => output.at(-1))).toEqual(Array(5).fill(sentFile()));
     expect(altered).toEqual([1, 2, 3]);
+  });
+});
+
+describe('media in a tool result whose call isn\'t in the input', () => {
+  const big = (bytes: number) => base64('%PDF-1.4 '.padEnd(bytes, ' '));
+  const call = (id: string) => ({ participant: 'Agent', content: [{ type: 'tool_use', id, name: 'fetch', input: {} }] });
+  const result = (id: string, content: unknown, cacheBreakpoint = false) =>
+    ({ participant: 'User', content: [{ type: 'tool_result', toolUseId: id, content }], cacheBreakpoint });
+  const called = (id: string) => ({ type: 'function_call', call_id: id, name: 'fetch', arguments: '{}' });
+  const output = (id: string, value: unknown) => ({ type: 'function_call_output', call_id: id, output: value });
+  function build(messages: unknown[], more: object = {}) {
+    const fidelity = new FidelityNotes();
+    const items = new OpenAIResponsesFormatter().buildMessages(messages as NormalizedMessage[],
+      { participantMode: 'multiuser', assistantParticipant: 'Agent', inputFiles: {}, fidelity, ...more }).messages as any[];
+    return { items, altered: [...fidelity.altered].sort() };
+  }
+
+  it.each([
+    ['the request byte cap', 8000, 3000],
+    ["OpenAI's 50 MB of files", 1_000_000_000, 30_000_000],
+  ])('its PDF is not sent, takes none of %s, and brings no warning', (_name, cap, bytes) => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(cap));
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const data = big(bytes);
+    const { items, altered } = build([call('c'), result('c', [pdf(data)]), result('gone', [pdf(data)])]);
+    expect(items.map((item) => item.type)).toEqual(['function_call', 'function_call_output']);
+    expect(items[1].output[0].type).toBe('input_file');
+    expect(altered).toEqual([2]);
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it('files and cache marks stay on their own results when one before them is left out', () => {
+    const { items, altered } = build([
+      call('a'), call('b'), result('a', [pdf()], true), result('gone', [pdf()], true), result('b', [pdf(PDF, { filename: 'b' }), mp3()], true),
+    ]);
+    const marked = { cache_control: { type: 'ephemeral' } };
+    expect(items).toEqual([
+      called('a'), { ...called('b'), ...marked },
+      { ...output('a', [sentFile()]), ...marked },
+      { ...output('b', [sentFile(PDF, 'b.pdf'), sentText(MP3_NOTE)]), ...marked },
+    ]);
+    expect(altered).toEqual([3, 4]);
+  });
+
+  it('goes as a file and a note where the request continues an earlier response, which may hold the call', () => {
+    const { items, altered } = build([result('earlier', [pdf(), mp3()])], { continuesEarlierResponse: true });
+    expect(items).toEqual([output('earlier', [sentFile(), sentText(MP3_NOTE)])]);
+    expect(altered).toEqual([0]);
+  });
+
+  it("the subscription adapter's own conversion reports a noted result and a left-out one once each", () => {
+    const [noted, leftOut] = ['c', 'gone'].map((id) => ({ type: 'tool_result', tool_use_id: id, content: [pdf()] }));
+    const heard: unknown[] = [];
+    const items = normalizeResponsesInput([called('c'), { role: 'user', content: [leftOut, noted] }] as any, (block) => heard.push(block));
+    expect(items).toEqual([called('c'), output('c', sentString(PDF_NOTE))]);
+    expect(heard).toHaveLength(2);
+    expect(heard[0]).toBe(leftOut);
+    expect(heard[1]).toBe(noted);
   });
 });
 

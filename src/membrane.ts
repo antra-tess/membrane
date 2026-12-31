@@ -115,6 +115,7 @@ import {
   shedImagesToFitByteBudget, assertWithinByteBudget,
 } from './utils/image-media.js';
 import { convertMcpMedia } from './utils/mcp-media.js';
+import { continuesEarlierResponse } from './providers/responses-input.js';
 import { isEffortOnlyMessage } from './utils/empty-text.js';
 import { getDefaultPricing } from './registry/default-pricing.js';
 import { modelTakesToolOrSystemChanges } from './registry/model-capabilities.js';
@@ -1957,6 +1958,7 @@ export class Membrane {
       prefillUserMessage: request.prefillUserMessage,
       ...(this.adapter.acceptsInputFiles === true ? { inputFiles: this.config.media?.documents ?? {} } : {}),
       anthropicServerBlocks: this.adapter.replaysAnthropicServerBlocks === true,
+      continuesEarlierResponse: continuesEarlierResponse(request.providerParams),
       ...(fidelity ? { fidelity } : {}),
     });
 

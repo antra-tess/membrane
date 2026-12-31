@@ -265,6 +265,20 @@ export interface DynamicHeadersContext {
   lane: 'stream' | 'complete';
 }
 
+/** What onRateLimitHeaders is told about one HTTP response. */
+export interface RateLimitHeadersReport {
+  /** The model the request named. */
+  model: string;
+  /** The HTTP status. */
+  status: number;
+  /** The response's `anthropic-ratelimit-*` and `retry-after` headers, with
+   *  lower-case names and values as sent. Empty when it carried none. */
+  headers: Record<string, string>;
+  /** The `tag` the credential resolver gave the credential this request was
+   *  sent with. Absent when it gave none, or without a `credentials` resolver. */
+  credentialTag?: string;
+}
+
 export interface AnthropicAdapterConfig {
   /** API key (defaults to ANTHROPIC_API_KEY env var) */
   apiKey?: string | null;
@@ -294,7 +308,16 @@ export interface AnthropicAdapterConfig {
    * headers. null/undefined/'' values are dropped.
    */
   dynamicHeaders?: (ctx?: DynamicHeadersContext) => Record<string, string | number | null | undefined>;
-  
+
+  /**
+   * Called with the rate-limit headers of every HTTP response to a model call:
+   * complete, stream and cache-keepalive requests, whatever the status, each
+   * retry and a 401 answered by a credential refresh included. It runs when the
+   * headers arrive, before the body is read. Other headers are left out. What
+   * it throws or rejects with is ignored, and a returned promise isn't awaited.
+   */
+  onRateLimitHeaders?: (report: RateLimitHeadersReport) => void | Promise<void>;
+
   /** Default max tokens */
   defaultMaxTokens?: number;
 
@@ -338,6 +361,28 @@ function observeBodyActivity(base: SdkFetch, observe?: () => void): SdkFetch {
   };
 }
 
+function reportRateLimitHeaders(
+  base: SdkFetch,
+  model: string,
+  report: AnthropicAdapterConfig['onRateLimitHeaders'],
+  credentialTag?: string,
+): SdkFetch {
+  if (!report) return base;
+  return async (input, init) => {
+    const response = await base(input, init);
+    try {
+      const headers = Object.fromEntries([...response.headers].filter(
+        ([name]) => name.startsWith('anthropic-ratelimit-') || name === 'retry-after',
+      ));
+      void Promise.resolve(report({
+        model, status: response.status, headers, ...(credentialTag !== undefined && { credentialTag }),
+      })).catch(() => {});
+    } catch {
+    }
+    return response;
+  };
+}
+
 export class AnthropicAdapter implements ProviderAdapter {
   readonly name = 'anthropic';
   /**
@@ -364,6 +409,8 @@ export class AnthropicAdapter implements ProviderAdapter {
   /** Every top-level block it sends keeps its cache_control, a type anthropicWireMessages doesn't list included; a thinking block, which membrane never marks, carries none. */
   readonly sendsCacheMarkersOn = true;
   private client: Anthropic;
+  /** The global fetch when `client` was built, which is the one it sends through. */
+  private readonly clientFetch: SdkFetch;
   private readonly credentials?: CredentialResolver;
   private defaultMaxTokens: number;
   /** Any anthropic-beta value from defaultHeaders (e.g. the oauth beta for
@@ -374,6 +421,7 @@ export class AnthropicAdapter implements ProviderAdapter {
   /** Holds idle agents' cached prefixes warm; undefined when disabled. */
   readonly cacheKeepalive: CacheKeepalive | undefined;
   private readonly dynamicHeaders?: (ctx?: DynamicHeadersContext) => Record<string, string | number | null | undefined>;
+  private readonly onRateLimitHeaders: AnthropicAdapterConfig['onRateLimitHeaders'];
 
   constructor(config: AnthropicAdapterConfig = {}) {
     const clientOptions: ClientOptions = {
@@ -382,6 +430,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     };
     this.defaultBeta = extractBetaHeader(config.defaultHeaders);
     this.dynamicHeaders = config.dynamicHeaders;
+    this.onRateLimitHeaders = config.onRateLimitHeaders;
 
     const authToken = config.authToken;
     const credentials: CredentialResolver | undefined = config.credentials ?? (typeof authToken === 'function'
@@ -402,6 +451,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
 
     this.client = new Anthropic(clientOptions);
+    this.clientFetch = fetch;
     this.defaultMaxTokens = config.defaultMaxTokens ?? 4096;
 
     this.cacheKeepalive = config.cacheKeepalive?.enabled === false
@@ -422,16 +472,27 @@ export class AnthropicAdapter implements ProviderAdapter {
   // removes that listener once the request settles, so nothing outlives the
   // request. A signal from AbortSignal.any isn't used here: on Node 22.12 and
   // Bun, one that holds a listener stays alive until a source aborts.
-  private credentialSession(signal?: AbortSignal, observeBody?: () => void) {
+  private credentialSession(model: string, signal?: AbortSignal, observeBody?: () => void) {
     const abort = new AbortController();
     const follow = () => abort.abort(signal!.reason);
     if (signal?.aborted) abort.abort(signal.reason);
     else signal?.addEventListener('abort', follow, { once: true });
     const release = () => signal?.removeEventListener('abort', follow);
+    const currentFetch: SdkFetch = (input, init) => fetch(input, init);
+    const sendWith = (send: SdkFetch, credentialTag?: string) =>
+      reportRateLimitHeaders(send, model, this.onRateLimitHeaders, credentialTag);
     const credentials = this.credentials;
     if (!credentials) {
-      const client = observeBody
-        ? this.client.withOptions({ fetch: observeBodyActivity((input, init) => fetch(input, init), observeBody) })
+      // Reporting must not change the call, so a complete or keepalive that
+      // would use this.client keeps its fetch and its unset timeout. SDK 0.52's
+      // withOptions fills in the default timeout, and messages.create refuses
+      // an overlong non-streaming request only while none is set. The adapter
+      // never sets one, and an unset one still means the same 600s.
+      const client = observeBody || this.onRateLimitHeaders
+        ? this.client.withOptions({
+            fetch: observeBodyActivity(sendWith(observeBody ? currentFetch : this.clientFetch), observeBody),
+            timeout: undefined,
+          })
         : this.client;
       return { client, signal: signal ? abort.signal : undefined, failure: () => undefined, release };
     }
@@ -441,12 +502,14 @@ export class AnthropicAdapter implements ProviderAdapter {
       fetch: observeBodyActivity((input, init) => {
         const headers = new Headers(init?.headers);
         headers.delete('x-api-key');
+        let credentialTag: string | undefined;
         return fetchWithCredentials(input, { ...init, headers }, async context => {
           try {
             const credential = await credentials(context);
             validateCredential(credential);
             const resolvedHeaders = new Headers(credential.headers);
             resolvedHeaders.delete('x-api-key');
+            credentialTag = credential.tag;
             return { ...credential, headers: Object.fromEntries(resolvedHeaders) };
           } catch (error) {
             if (combined.aborted) throw error;
@@ -459,7 +522,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             abort.abort(failure);
             throw failure;
           }
-        });
+        }, (url, options) => sendWith(currentFetch, credentialTag)(url, options));
       }, observeBody),
     });
     return { client, signal: combined, failure: () => failure, release };
@@ -471,7 +534,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     signal?: AbortSignal,
     retries?: { maxRetries: number },
   ): Promise<Anthropic.Message> {
-    const session = this.credentialSession(signal);
+    const session = this.credentialSession(request.model, signal);
     try {
       return await session.client.messages.create(request, { headers, signal: session.signal, ...retries });
     } catch (error) {
@@ -585,7 +648,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     let session: ReturnType<AnthropicAdapter['credentialSession']> | undefined;
 
     try {
-      session = this.credentialSession(idleAbort.signal, onTransportActivity);
+      session = this.credentialSession(anthropicRequest.model, idleAbort.signal, onTransportActivity);
       // The cache's clock starts with the request, not at message_start.
       const sentAt = Date.now();
       const stream = await session.client.messages.stream(anthropicRequest, {
