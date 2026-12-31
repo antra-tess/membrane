@@ -90,7 +90,7 @@ This starts with a document block that reaches the formatter. A host that turns 
 A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. Newer PDFs are placed first, without changing message order, so an older one can become a note as the conversation grows.
 
 - **The request cap.** Membrane budgets the formatter's serialized messages in JavaScript string units (`MEMBRANE_MAX_REQUEST_BYTES`, default 28 × 1024²), not the final HTTP body in bytes. If even the notes don't fit, membrane's default size check still rejects the request.
-- **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count. Membrane can't determine the size of files referenced by ID or URL.
+- **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count, except in a tool output that is left out because its call isn't in the input. Membrane can't determine the size of files referenced by ID or URL.
 
 Two things aren't checked:
 

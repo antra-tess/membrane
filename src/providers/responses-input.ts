@@ -12,11 +12,87 @@ function isNormalizedPart(block: unknown): boolean {
   );
 }
 
+/**
+ * The items whose encrypted history may hold a call. OpenAI's SDK types list
+ * only `compaction`; its Codex client also reads `compaction_summary`, as
+ * another name for it, and `context_compaction`. `compaction_trigger` only asks
+ * for a compaction, and holds no history.
+ */
+const COMPACTION_TYPES = ['compaction', 'compaction_summary', 'context_compaction'];
+
+/**
+ * The positions in `items` of the tool outputs that aren't sent: each
+ * `function_call_output` or `custom_tool_call_output` whose `call_id` no call
+ * item in the input carries, before or after it. The Codex backend refuses a
+ * request holding such a `function_call_output`.
+ *
+ * Only what is certain counts, since losing a real result is worse than
+ * sending one the API refuses. So these are all sent: an output of another
+ * type, one without a `call_id` (the API's types allow null), one whose id a
+ * call of any type carries, a second output for a call, every output where the
+ * input holds an `item_reference`, which may stand for the call, and every
+ * output after a compaction item (COMPACTION_TYPES), whose encrypted history
+ * may hold the call. So after a compaction item an output whose call really is
+ * missing is sent too.
+ */
+export function callLessToolOutputs(items: readonly unknown[]): Set<number> {
+  const called = new Set<unknown>();
+  const outputs: Array<[number, string]> = [];
+  let compacted = false;
+  for (const [index, item] of items.entries()) {
+    if (!isObject(item)) continue;
+    if (isItemReference(item)) return new Set();
+    if (COMPACTION_TYPES.includes(asString(item.type))) {
+      compacted = true;
+    } else if (item.type === 'function_call_output' || item.type === 'custom_tool_call_output') {
+      if (!compacted && typeof item.call_id === 'string' && item.call_id !== '') outputs.push([index, item.call_id]);
+    } else if (asString(item.type).endsWith('_call')) {
+      called.add(item.call_id);
+    }
+  }
+  return new Set(outputs.filter(([, id]) => !called.has(id)).map(([index]) => index));
+}
+
+/** `type` is optional on an `item_reference`, which otherwise holds only an `id`. */
+function isItemReference(item: JsonObject): boolean {
+  return item.type === 'item_reference'
+    || ((item.type === undefined || item.type === null) && item.role === undefined && typeof item.id === 'string');
+}
+
+/**
+ * Whether a request's provider params continue an earlier response or a stored
+ * conversation, where the call of an output in this input may lie.
+ */
+export function continuesEarlierResponse(params: Record<string, unknown> | undefined): boolean {
+  return Boolean(params?.previous_response_id || params?.conversation);
+}
+
+/**
+ * The input items for messages in normalized form, as the subscription
+ * adapter sends them. A tool output whose call isn't in the input is left out
+ * (callLessToolOutputs) unless `continuesEarlier` says the request continues
+ * an earlier response, and `onDropped` hears once of the block or item it came
+ * from.
+ */
 export function normalizeResponsesInput(
   messages: ProviderRequest['messages'],
   onDropped?: (block?: unknown) => void,
+  continuesEarlier = false,
 ): OpenAIResponsesInputItem[] {
   const output: unknown[] = [];
+  // Where each output item came from, by position: the tool_result block it
+  // was converted from, or the item handed in.
+  const source: unknown[] = [];
+  // What converting each item changed, by position. Told to onDropped only if
+  // the item is sent: one left out is reported once, as a whole.
+  const changes: unknown[][] = [];
+  const convert = (from: JsonObject) => {
+    const changed: unknown[] = [];
+    const item = normalizeStandaloneItem(from, (block) => changed.push(block));
+    source[output.length] = from;
+    changes[output.length] = changed;
+    output.push(item);
+  };
 
   for (const rawMessage of messages as unknown[]) {
     if (!isObject(rawMessage)) {
@@ -24,7 +100,7 @@ export function normalizeResponsesInput(
       continue;
     }
     if (rawMessage.type !== 'message' && rawMessage.role === undefined) {
-      output.push(normalizeStandaloneItem(rawMessage, onDropped));
+      convert(rawMessage);
       continue;
     }
 
@@ -73,7 +149,7 @@ export function normalizeResponsesInput(
         output.push(normalizeStandaloneItem(rawBlock, onDropped));
       } else if (rawBlock.type === 'tool_result') {
         flush();
-        output.push(normalizeStandaloneItem(rawBlock, onDropped));
+        convert(rawBlock);
       } else if (rawBlock.type === 'redacted_thinking') {
         flush();
         output.push(reasoningInputItem(rawBlock));
@@ -86,7 +162,15 @@ export function normalizeResponsesInput(
     flush();
   }
 
-  return output as OpenAIResponsesInputItem[];
+  const callLess = continuesEarlier ? new Set<number>() : callLessToolOutputs(output);
+  return output.filter((item, index) => {
+    if (callLess.has(index)) {
+      onDropped?.(source[index] ?? item);
+      return false;
+    }
+    changes[index]?.forEach((block) => onDropped?.(block));
+    return true;
+  }) as OpenAIResponsesInputItem[];
 }
 
 function normalizeStandaloneItem(item: JsonObject, onDropped?: (block?: unknown) => void): unknown {

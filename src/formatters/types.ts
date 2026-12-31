@@ -128,7 +128,17 @@ export interface BuildOptions {
    */
   pendingToolCallIds?: ReadonlySet<string>;
 
-  /** Telemetry callback for the tool-pair normalizer's events (`NormalizeEvent`). */
+  /**
+   * The request continues an earlier response or a stored conversation
+   * (`previous_response_id` or `conversation` in the provider params), so a
+   * tool output's call may lie there: the Responses formatter then leaves none
+   * out. Membrane sets it from the request's `providerParams`, before the
+   * `beforeRequest` hook runs, so a param that hook adds comes too late. A
+   * direct caller passes it itself. Off by default.
+   */
+  continuesEarlierResponse?: boolean;
+
+  /** Telemetry callback for the tool-pair normalizer's events, and the Responses formatter's drops (`NormalizeEvent`). */
   onNormalize?: (event: NormalizeEvent) => void;
 }
 
@@ -137,7 +147,8 @@ export interface BuildOptions {
  * `BuildOptions.onNormalize`: one per block it moves, synthesizes or
  * rewrites, except a result's `toolUseId` renamed `tool_use_id`, which
  * emits none, and `pending_in_flight` for a pending call it leaves
- * unmatched.
+ * unmatched. `orphan_tool_result_dropped` comes from the Responses formatter
+ * alone, one per tool output it leaves out.
  */
 export type NormalizeEvent =
   | { kind: 'block_re_roled'; blockType: string; from: 'user' | 'assistant'; to: 'user' | 'assistant' }
@@ -182,6 +193,8 @@ export type NormalizeEvent =
       recoveredChars: number;
       reason: 'cycle_closed' | 'duplicate_in_cycle';
     }
+  /** The Responses formatter left out a tool output whose call isn't in the input, nor may lie elsewhere (OpenAIResponsesFormatter). */
+  | { kind: 'orphan_tool_result_dropped'; toolUseId: string }
   | { kind: 'pending_in_flight'; toolUseId: string }
   | {
       /**

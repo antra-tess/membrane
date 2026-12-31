@@ -33,8 +33,8 @@ const OPENAI_FILE_BYTES = 50_000_000;
 /** The bytes of the files that native items carry inline, in a message or a tool output. */
 function inlineFileBytes(items: object[]): number {
   let bytes = 0;
-  for (const { content, output } of items as Array<{ content?: unknown; output?: unknown }>) {
-    for (const part of [content, output].flat() as Array<{ type?: unknown; file_data?: unknown } | null | undefined>) {
+  for (const item of items as Array<{ content?: unknown; output?: unknown } | null>) {
+    for (const part of [item?.content, item?.output].flat() as Array<{ type?: unknown; file_data?: unknown } | null | undefined>) {
       if (part?.type !== 'input_file' || typeof part.file_data !== 'string') continue;
       bytes += Buffer.from(part.file_data.slice(part.file_data.indexOf(',') + 1), 'base64').length;
     }
