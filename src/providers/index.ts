@@ -30,6 +30,8 @@ export {
   type OpenAICompatibleAdapterConfig,
 } from './openai-compatible.js';
 
+export type { ToolResultImageMode } from './utils.js';
+
 export {
   OpenAICompletionsAdapter,
   type OpenAICompletionsAdapterConfig,

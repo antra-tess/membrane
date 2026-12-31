@@ -20,7 +20,7 @@ import {
 import { errorFromThrown } from '../types/errors.js';
 import { isRawItemCarrier } from '../utils/fidelity.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
-import { toolUseInputFromText, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
+import { toolUseInputFromText, textOnlyToolResultContent, splitToolResultContents, type ToolResultImageMode, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
 import { requiresCompletionTokens, noTemperatureSupport, noStopSupport } from './openai.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
 
@@ -115,6 +115,17 @@ export interface OpenAICompatibleAdapterConfig {
   
   /** Additional headers to include with requests */
   extraHeaders?: Record<string, string>;
+
+  /** How tool-result images are delivered. Default: 'text-only' — the
+   *  constant text-only placeholder stays in the tool message and no
+   *  image_url part is sent, which is what every existing caller got.
+   *  'native' lifts each encoded image (a base64 or URL source, an
+   *  MCP-shaped image, a generated_image) to an image_url part on a user
+   *  message after the tool messages — a Chat Completions role:'tool'
+   *  message carries text only. Opt in only for a model and server that
+   *  accept image parts: some endpoints reject a request that carries an
+   *  image_url part. */
+  toolResultImages?: ToolResultImageMode;
 }
 
 const OPENAI_MAX_STOP_SEQUENCES = 4;
@@ -131,6 +142,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   private apiKey: string;
   private defaultMaxTokens: number;
   private extraHeaders: Record<string, string>;
+  private toolResultImages: ToolResultImageMode;
 
   constructor(config: OpenAICompatibleAdapterConfig) {
     if (!config.baseURL) {
@@ -142,6 +154,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     this.apiKey = config.apiKey ?? '';
     this.defaultMaxTokens = config.defaultMaxTokens ?? 4096;
     this.extraHeaders = config.extraHeaders ?? {};
+    this.toolResultImages = config.toolResultImages ?? 'text-only';
   }
 
   supportsModel(_modelId: string): boolean {
@@ -374,94 +387,112 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     
     return params;
   }
-
   private convertMessages(messages: any[]): OpenAIMessage[] {
-    return messages.flatMap(msg => {
-      if (msg.role && (typeof msg.content === 'string' || msg.content === null || msg.tool_calls)) {
-        return [msg as OpenAIMessage];
+    const out: OpenAIMessage[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i];
+      if (this.toolResultImages === 'native') {
+        // A role:'tool' message carries text in the Chat Completions schema,
+        // so a whole run of tool-result messages is converted together and
+        // images are lifted to one user message after the tool messages.
+        // JSON.stringify would have turned inline base64 into text the model
+        // cannot see as an image.
+        const run = toolResultRunAt(messages, i);
+        if (run) {
+          i += run.length - 1;
+          out.push(...convertToolResultRun(run));
+          continue;
+        }
       }
-      
-      if (Array.isArray(msg.content)) {
-        const contentParts: OpenAIContentPart[] = [];
-        const toolCalls: OpenAIToolCall[] = [];
-        const toolResults: OpenAIMessage[] = [];
-        let reasoningText = '';
+      out.push(...this.convertSingleMessage(msg));
+    }
+    return out;
+  }
 
-        for (const block of msg.content) {
-          if (block.type === 'text') {
-            if (isRawItemCarrier(block)) continue;
-            contentParts.push({ type: 'text', text: block.text });
-          } else if (block.type === 'thinking') {
-            // OpenRouter accepts `reasoning` on a prior assistant turn.
-            if (typeof block.thinking === 'string') {
-              reasoningText += (reasoningText ? '\n' : '') + block.thinking;
-            }
-          } else if (block.type === 'image') {
-            const part = openAIImagePart(block.source);
-            if (part) contentParts.push(part);
-          } else if (block.type === 'tool_use') {
-            toolCalls.push({
-              id: block.id,
-              type: 'function',
-              function: {
-                name: block.name,
-                arguments: JSON.stringify(block.input),
-              },
-            });
-          } else if (block.type === 'tool_result') {
-            toolResults.push({
-              role: 'tool' as const,
-              tool_call_id: block.tool_use_id || block.toolUseId,
-              content: textOnlyToolResultContent(block.content),
-            });
-          }
+  private convertSingleMessage(msg: any): OpenAIMessage[] {
+    if (msg.role && (typeof msg.content === 'string' || msg.content === null || msg.tool_calls)) {
+      return [msg as OpenAIMessage];
+    }
+
+    if (!Array.isArray(msg.content)) {
+      return [{ role: msg.role, content: msg.content }];
+    }
+
+    const contentParts: OpenAIContentPart[] = [];
+    const toolCalls: OpenAIToolCall[] = [];
+    const toolResults: OpenAIMessage[] = [];
+    let reasoningText = '';
+
+    for (const block of msg.content) {
+      if (block.type === 'text') {
+        if (isRawItemCarrier(block)) continue;
+        contentParts.push({ type: 'text', text: block.text });
+      } else if (block.type === 'thinking') {
+        // OpenRouter accepts `reasoning` on a prior assistant turn.
+        if (typeof block.thinking === 'string') {
+          reasoningText += (reasoningText ? '\n' : '') + block.thinking;
         }
-
-        if (toolResults.length > 0) {
-          const hasImagesInterloper = contentParts.some(p => p.type === 'image_url');
-          const interloperText = hasImagesInterloper
-            ? ''
-            : contentParts.filter(p => p.type === 'text').map(p => p.text!).join('\n');
-          if (hasImagesInterloper || interloperText) {
-            return [
-              ...toolResults,
-              {
-                role: 'user' as const,
-                content: hasImagesInterloper ? contentParts : interloperText,
-              },
-            ];
-          }
-          return toolResults;
-        }
-
-        if (contentParts.length === 0 && toolCalls.length === 0) {
-          return [];
-        }
-
-        const hasImages = contentParts.some(p => p.type === 'image_url');
-        const textOnly = contentParts.filter(p => p.type === 'text').map(p => p.text!).join('\n');
-
-        const result: OpenAIMessage = {
-          role: msg.role,
-          content: hasImages ? contentParts : (textOnly || null),
-        };
-
-        if (toolCalls.length > 0) {
-          result.tool_calls = toolCalls;
-        }
-
-        if (reasoningText) {
-          result.reasoning = reasoningText;
-        }
-
-        return [result];
+      } else if (block.type === 'image') {
+        const part = openAIImagePart(block.source);
+        if (part) contentParts.push(part);
+      } else if (block.type === 'tool_use') {
+        toolCalls.push({
+          id: block.id,
+          type: 'function',
+          function: {
+            name: block.name,
+            arguments: JSON.stringify(block.input),
+          },
+        });
+      } else if (block.type === 'tool_result') {
+        // Only reached in 'text-only' mode: 'native' converts a whole run
+        // through convertToolResultRun before per-message conversion.
+        toolResults.push({
+          role: 'tool' as const,
+          tool_call_id: block.tool_use_id || block.toolUseId,
+          content: textOnlyToolResultContent(block.content),
+        });
       }
-      
-      return [{
-        role: msg.role,
-        content: msg.content,
-      }];
-    });
+    }
+
+    if (toolResults.length > 0) {
+      const hasImagesInterloper = contentParts.some(p => p.type === 'image_url');
+      const interloperText = hasImagesInterloper
+        ? ''
+        : contentParts.filter(p => p.type === 'text').map(p => p.text!).join('\n');
+      if (hasImagesInterloper || interloperText) {
+        return [
+          ...toolResults,
+          {
+            role: 'user' as const,
+            content: hasImagesInterloper ? contentParts : interloperText,
+          },
+        ];
+      }
+      return toolResults;
+    }
+
+    if (contentParts.length === 0 && toolCalls.length === 0) {
+      return [];
+    }
+
+    const hasImages = contentParts.some(p => p.type === 'image_url');
+    const textOnly = contentParts.filter(p => p.type === 'text').map(p => p.text!).join('\n');
+
+    const result: OpenAIMessage = {
+      role: msg.role,
+      content: hasImages ? contentParts : (textOnly || null),
+    };
+
+    if (toolCalls.length > 0) {
+      result.tool_calls = toolCalls;
+    }
+
+    if (reasoningText) {
+      result.reasoning = reasoningText;
+    }
+
+    return [result];
   }
 
   private convertTools(tools: any[]): OpenAITool[] {
@@ -602,67 +633,164 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 }
 
 /**
+ * Convert a run of tool-result messages (the tool results of one assistant
+ * turn, possibly split over several messages or merged with the follow-up
+ * user message the formatter folded into the same turn).
+ *
+ * Emits the tool message for every result followed by ONE user message that
+ * carries the lifted images — each preceded by a text part naming its index
+ * and tool call — and then any other user content of the run. Every tool
+ * message comes before the user message so the tool results stay adjacent to
+ * the assistant's tool_calls, and a single user message keeps role
+ * alternation intact.
+ */
+function convertToolResultRun(run: any[]): OpenAIMessage[] {
+  const results: Array<{ toolCallId: string; content: unknown }> = [];
+  const otherParts: OpenAIContentPart[] = [];
+  for (const msg of run) {
+    for (const block of msg.content) {
+      if (block?.type === 'tool_result') {
+        results.push({
+          toolCallId: block.tool_use_id || block.toolUseId || '',
+          content: block.content,
+        });
+      } else if (block?.type === 'text') {
+        if (!isRawItemCarrier(block)) otherParts.push({ type: 'text', text: block.text });
+      } else if (block?.type === 'image') {
+        const part = openAIImagePart(block.source);
+        if (part) otherParts.push(part);
+      }
+    }
+  }
+
+  const { texts, images } = splitToolResultContents(results);
+  const out: OpenAIMessage[] = results.map((result, at) => ({
+    role: 'tool' as const,
+    tool_call_id: result.toolCallId || undefined,
+    content: texts[at]!,
+  }));
+
+  if (images.length > 0) {
+    const parts: OpenAIContentPart[] = [];
+    for (const image of images) {
+      parts.push({ type: 'text', text: image.label });
+      parts.push(image.part);
+    }
+    parts.push(...otherParts);
+    out.push({ role: 'user' as const, content: parts });
+    return out;
+  }
+
+  const hasImages = otherParts.some(p => p.type === 'image_url');
+  const text = hasImages
+    ? ''
+    : otherParts.filter(p => p.type === 'text').map(p => p.text!).join('\n');
+  if (hasImages || text) {
+    out.push({ role: 'user' as const, content: hasImages ? otherParts : text });
+  }
+  return out;
+}
+
+/**
+ * The tool-result run starting at `start`, or undefined when the message
+ * there carries no tool_result block. A run spans the tool-result message(s)
+ * and the user-role messages of the same turn that follow them (the message
+ * a formatter merged, or a later user message a direct caller passed): the
+ * run stops at anything assistant- or system-role or carrying a tool_use.
+ */
+function toolResultRunAt(messages: any[], start: number): any[] | undefined {
+  const first = messages[start];
+  if (!first || !Array.isArray(first.content)) return undefined;
+  if (!first.content.some((block: any) => block?.type === 'tool_result')) return undefined;
+  const run = [first];
+  for (let i = start + 1; i < messages.length; i++) {
+    const candidate = messages[i];
+    if (!candidate || !Array.isArray(candidate.content)) break;
+    if (candidate.role === 'assistant' || candidate.role === 'system') break;
+    if (candidate.content.some((block: any) => block?.type === 'tool_use')) break;
+    run.push(candidate);
+  }
+  return run;
+}
+
+/**
  * Convert normalized content blocks to OpenAI message format
  */
 export function toOpenAIMessages(
-  messages: { role: string; content: ContentBlock[] }[]
+  messages: { role: string; content: ContentBlock[] }[],
+  toolResultImagesMode: ToolResultImageMode = 'text-only',
 ): OpenAIMessage[] {
   const result: OpenAIMessage[] = [];
-  
-  for (const msg of messages) {
-    const textParts: string[] = [];
-    const toolCalls: OpenAIToolCall[] = [];
-    const toolResults: { id: string; content: string }[] = [];
-    let reasoningText = '';
 
-    for (const block of msg.content) {
-      if (block.type === 'text') {
-        if (isRawItemCarrier(block)) continue;
-        textParts.push(block.text);
-      } else if (block.type === 'thinking') {
-        if (typeof (block as { thinking?: string }).thinking === 'string') {
-          reasoningText += (reasoningText ? '\n' : '') + (block as { thinking: string }).thinking;
-        }
-      } else if (block.type === 'tool_use') {
-        toolCalls.push({
-          id: block.id,
-          type: 'function',
-          function: {
-            name: block.name,
-            arguments: JSON.stringify(block.input),
-          },
-        });
-      } else if (block.type === 'tool_result') {
-        toolResults.push({
-          id: block.toolUseId,
-          content: textOnlyToolResultContent(block.content),
-        });
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i]!;
+    if (toolResultImagesMode === 'native') {
+      const run = toolResultRunAt(messages, i);
+      if (run) {
+        i += run.length - 1;
+        result.push(...convertToolResultRun(run));
+        continue;
       }
     }
-    
-    if (textParts.length > 0 || toolCalls.length > 0 || reasoningText) {
-      const message: OpenAIMessage = {
-        role: msg.role as 'user' | 'assistant',
-        content: textParts.join('\n') || null,
-      };
-      if (toolCalls.length > 0) {
-        message.tool_calls = toolCalls;
+    result.push(...convertSingleOpenAIMessage(msg));
+  }
+
+  return result;
+}
+
+function convertSingleOpenAIMessage(msg: { role: string; content: ContentBlock[] }): OpenAIMessage[] {
+  const result: OpenAIMessage[] = [];
+  const textParts: string[] = [];
+  const toolCalls: OpenAIToolCall[] = [];
+  const toolResults: { id: string; content: string }[] = [];
+  let reasoningText = '';
+
+  for (const block of msg.content) {
+    if (block.type === 'text') {
+      if (isRawItemCarrier(block)) continue;
+      textParts.push(block.text);
+    } else if (block.type === 'thinking') {
+      if (typeof (block as { thinking?: string }).thinking === 'string') {
+        reasoningText += (reasoningText ? '\n' : '') + (block as { thinking: string }).thinking;
       }
-      if (reasoningText) {
-        message.reasoning = reasoningText;
-      }
-      result.push(message);
-    }
-    
-    for (const tr of toolResults) {
-      result.push({
-        role: 'tool',
-        tool_call_id: tr.id,
-        content: tr.content,
+    } else if (block.type === 'tool_use') {
+      toolCalls.push({
+        id: block.id,
+        type: 'function',
+        function: {
+          name: block.name,
+          arguments: JSON.stringify(block.input),
+        },
       });
+    } else if (block.type === 'tool_result') {
+      // Only reached in 'text-only' mode: 'native' converts a whole run
+      // through convertToolResultRun before per-message conversion.
+      toolResults.push({ id: block.toolUseId, content: textOnlyToolResultContent(block.content) });
     }
   }
-  
+
+  if (textParts.length > 0 || toolCalls.length > 0 || reasoningText) {
+    const message: OpenAIMessage = {
+      role: msg.role as 'user' | 'assistant',
+      content: textParts.join('\n') || null,
+    };
+    if (toolCalls.length > 0) {
+      message.tool_calls = toolCalls;
+    }
+    if (reasoningText) {
+      message.reasoning = reasoningText;
+    }
+    result.push(message);
+  }
+
+  for (const tr of toolResults) {
+    result.push({
+      role: 'tool',
+      tool_call_id: tr.id,
+      content: tr.content,
+    });
+  }
+
   return result;
 }
 
