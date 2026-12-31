@@ -2015,7 +2015,7 @@ export class Membrane {
     messages.sort((a, b) => a - b);
     const injectedPairs = [...injected.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const usage: RoundUsage = {};
-    const counts = ['inputTokens', 'outputTokens', 'cacheCreationTokens', 'cacheCreation1hTokens', 'cacheReadTokens', 'thinkingTokens'] as const;
+    const counts = ['inputTokens', 'outputTokens', 'cacheCreationTokens', 'cacheCreation1hTokens', 'cacheReadTokens', 'thinkingTokens', 'reportedCost'] as const;
     for (const field of counts) {
       const value = input.usage?.[field];
       if (typeof value === 'number' && !(input.unreported as readonly string[] | undefined)?.includes(field)) usage[field] = value;
@@ -2449,6 +2449,7 @@ export class Membrane {
         ? { cacheCreation1hTokens: providerResponse.usage.cacheCreation1hTokens } : {}),
       cacheReadTokens: providerResponse.usage.cacheReadTokens,
       thinkingTokens: providerResponse.usage.thinkingTokens,
+      ...(providerResponse.usage.reportedCost != null ? { reportedCost: providerResponse.usage.reportedCost } : {}),
       estimatedCost: this.estimateCost(providerResponse.usage, request.config.model, providerResponse.model),
     };
 
