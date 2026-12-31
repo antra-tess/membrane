@@ -243,12 +243,12 @@ export function streamedToolCalls(provider = 'openai'): { add(entry: unknown): v
       const placed = [...Object.values(indexed).flat(), ...unindexed];
       const all = placed.filter(hasToolName);
       // An empty entry is a lost call only when nothing opened where it could belong:
-      // its own slot, or anywhere for one without an index. A slot counts once.
+      // its own slot (or a call sent without one), or anywhere if it has none itself. A slot counts once.
       const slots = new Set<number>();
       let alone = 0;
       for (const index of empty) {
         if (index === undefined) alone += placed.length ? 0 : 1;
-        else if (!indexed[index]?.length) slots.add(index);
+        else if (!indexed[index]?.length && !unindexed.length) slots.add(index);
       }
       const lost = [...unplaced].filter((id) => !byId.has(id)).length;
       skipped = discarded + lost + (placed.length - all.length) + alone + slots.size;

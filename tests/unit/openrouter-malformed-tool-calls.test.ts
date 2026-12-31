@@ -181,6 +181,7 @@ describe('OpenRouter malformed tool_calls entries', () => {
     ['a null entry between the pieces', [head, null, args]],
     ['an empty fragment before the call', [{ index: 0, function: { arguments: '' } }, head, args]],
     ['a null entry before the call', [null, head, args]],
+    ['an empty fragment with a slot before a call without one', [{ index: 0, function: { arguments: '' } }, { id: 'c1', type: 'function', function: { name: 'noop', arguments: '{"a":1}' } }]],
   ])('stream: %s is not a skipped call', async (_label, fragments) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(fragments.map((tc, i) =>
