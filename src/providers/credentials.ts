@@ -6,6 +6,10 @@ export interface ResolvedCredential {
   token: string;
   /** Headers tied to this token, e.g. ChatGPT-Account-Id. Returned atomically. */
   headers?: Record<string, string>;
+  /** A name of the application's own for this credential, never sent to the
+   *  provider. AnthropicAdapter's onRateLimitHeaders reports it back as
+   *  `credentialTag`. Don't put the token or anything secret in it. */
+  tag?: string;
 }
 
 export interface CredentialContext {
@@ -23,6 +27,7 @@ export async function fetchWithCredentials(
   input: string | URL | Request,
   init: RequestInit,
   credentials: CredentialResolver | ResolvedCredential,
+  send: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = fetch,
 ): Promise<Response> {
   const signal = init.signal ?? undefined;
   for (const forceRefresh of [false, true]) {
@@ -42,7 +47,7 @@ export async function fetchWithCredentials(
     } catch (error) {
       throw failedElsewhere(error);
     }
-    const response = await fetch(input, { ...init, headers });
+    const response = await send(input, { ...init, headers });
     if (response.status !== 401 || typeof credentials !== 'function' || forceRefresh) return response;
     void response.body?.cancel().catch(() => {});
   }
