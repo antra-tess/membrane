@@ -11,14 +11,15 @@ import type {
 } from '../../src/types/provider.js';
 import type { NormalizedRequest, StreamEvent } from '../../src/types/index.js';
 
-const REFUSED_USAGE = { inputTokens: 700, outputTokens: 70 };
+const REFUSED_USAGE = { inputTokens: 700, outputTokens: 70, thinkingTokens: 40 };
 const SURVIVING_USAGE = { inputTokens: 700, outputTokens: 30 };
 
 class BilledRefusingAdapter implements ProviderAdapter {
   readonly name = 'zz-billed-refusing';
   calls = 0;
 
-  constructor(private refusals: number) {}
+  /** `usages`: what each refused call reports, in order; REFUSED_USAGE where it names none. */
+  constructor(private refusals: number, private usages: Array<Record<string, unknown>> = []) {}
 
   supportsModel(): boolean {
     return true;
@@ -28,7 +29,7 @@ class BilledRefusingAdapter implements ProviderAdapter {
     return {
       content: [{ type: 'text', text: refusing ? 'zz refused' : 'zz answer' }],
       stopReason: refusing ? 'refusal' : 'end_turn',
-      usage: refusing ? { ...REFUSED_USAGE } : { ...SURVIVING_USAGE },
+      usage: refusing ? { ...(this.usages[this.calls - 1] ?? REFUSED_USAGE) } : { ...SURVIVING_USAGE },
       raw: { response: { stop_reason: refusing ? 'refusal' : 'end_turn' } },
     } as unknown as ProviderResponse;
   }
@@ -70,6 +71,7 @@ describe('complete() refusal retries report discarded spend', () => {
       attempts: 1,
       inputTokens: 700,
       outputTokens: 70,
+      thinkingTokens: 40,
     });
   });
 
@@ -82,7 +84,28 @@ describe('complete() refusal retries report discarded spend', () => {
       attempts: 2,
       inputTokens: 1400,
       outputTokens: 140,
+      thinkingTokens: 80,
     });
+  });
+
+  it('a reported zero thinking count is kept as zero, an absent one stays absent, and a mix sums the reported', async () => {
+    const zero = await new Membrane(new BilledRefusingAdapter(1, [{ inputTokens: 700, outputTokens: 70, thinkingTokens: 0 }])).complete(createRequest(), { refusalRetries: 1 });
+    expect(zero.details.usage.discardedAttempts).toMatchObject({ attempts: 1, outputTokens: 70, thinkingTokens: 0 });
+    const none = await new Membrane(new BilledRefusingAdapter(1, [{ inputTokens: 700, outputTokens: 70 }])).complete(createRequest(), { refusalRetries: 1 });
+    expect(none.details.usage.discardedAttempts).toMatchObject({ attempts: 1, outputTokens: 70 });
+    expect('thinkingTokens' in none.details.usage.discardedAttempts!).toBe(false);
+    const mixed = await new Membrane(new BilledRefusingAdapter(2, [{ inputTokens: 700, outputTokens: 70 }, { inputTokens: 700, outputTokens: 70, thinkingTokens: 40 }])).complete(createRequest(), { refusalRetries: 2 });
+    expect(mixed.details.usage.discardedAttempts).toMatchObject({ attempts: 2, outputTokens: 140, thinkingTokens: 40 });
+  });
+
+  it('on a priced model, the discarded spend is priced on its output count, which the thinking count is inside of', async () => {
+    const request = { ...createRequest(), config: { model: 'gpt-5.6-sol', maxTokens: 100 } };
+    const response = await new Membrane(new BilledRefusingAdapter(1)).complete(request, { refusalRetries: 1 });
+    const discarded = response.details.usage.discardedAttempts!;
+    expect(discarded).toMatchObject({ attempts: 1, inputTokens: 700, outputTokens: 70, thinkingTokens: 40 });
+    // gpt-5.6-sol: 4 USD/M in, 20 USD/M out. 700 in + 70 out = 0.0042; adding the 40 thinking tokens again would make 0.0050.
+    expect(discarded.estimatedCost?.total).toBeCloseTo(0.0042, 6);
+    expect(discarded.estimatedCost?.output).toBeCloseTo(0.0014, 6);
   });
 
   it('leaves discardedAttempts unset when nothing was discarded', async () => {
@@ -115,6 +138,25 @@ describe('streamYielding() refusal retries report discarded spend', () => {
       attempts: 1,
       inputTokens: 700,
       outputTokens: 70,
+      thinkingTokens: 40,
     });
+  });
+
+  it('two refused streamed attempts are both kept, and the one thinking count reported is the sum', async () => {
+    const adapter = new BilledRefusingAdapter(2, [{ inputTokens: 700, outputTokens: 70, thinkingTokens: 40 }, { inputTokens: 700, outputTokens: 70 }]);
+    const events = await collect(new Membrane(adapter).streamYielding(createRequest(), { refusalRetries: 2 }));
+    const complete = events.find((e) => e.type === 'complete');
+    const response = (complete as { response: import('../../src/types/index.js').NormalizedResponse }).response;
+    expect(adapter.calls).toBe(3);
+    expect(response.details.usage.discardedAttempts).toMatchObject({ attempts: 2, inputTokens: 1400, outputTokens: 140, thinkingTokens: 40 });
+  });
+
+  it('two refused streamed attempts that both report a thinking count sum them', async () => {
+    const adapter = new BilledRefusingAdapter(2, [{ inputTokens: 700, outputTokens: 70, thinkingTokens: 40 }, { inputTokens: 700, outputTokens: 70, thinkingTokens: 30 }]);
+    const events = await collect(new Membrane(adapter).streamYielding(createRequest(), { refusalRetries: 2 }));
+    const complete = events.find((e) => e.type === 'complete');
+    const response = (complete as { response: import('../../src/types/index.js').NormalizedResponse }).response;
+    expect(adapter.calls).toBe(3);
+    expect(response.details.usage.discardedAttempts).toMatchObject({ attempts: 2, inputTokens: 1400, outputTokens: 140, thinkingTokens: 70 });
   });
 });
