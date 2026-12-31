@@ -12,6 +12,105 @@ Releases up to and including 0.5.75 predate this file; for their contents see
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-31
+
+### Breaking
+
+- **Callers with their own `ModelRegistry` rows for OpenAI models:** a row without `cacheWritePerMillion` now leaves OpenAI cache writes unpriced (before, the written tokens were counted and priced as input), and Membrane warns once per model when a cache write — from any provider — meets a row without that rate, on the turn path and on the per-round path of streams and tool loops alike. **Migration:** add `cacheWritePerMillion` to each OpenAI row: the input rate where OpenAI's page lists no write price (GPT-5.5 and earlier, `gpt-6-astra-law`, `gpt-6.1-sol-healthcare`), 1.25× input where it does (GPT-5.6, GPT-6), and on those rows `cacheWrite1hPerMillion` at 2.5× input for the Responses API's 12-hour writes. A row without `cacheWrite1hPerMillion` prices long-TTL writes at the short rate, as any row has since 0.10.4. **Unchanged:** what a row without a write rate prices (nothing, by design — only the warning is new); the built-in table, which carries the rates; agent-framework, context-manager and connectome-host, which pass no registry and so cope at any version.
+
+- **Code that switches exhaustively over `NormalizeEvent`:** the union gains
+  `orphan_tool_result_dropped`, reported for each tool output that
+  `OpenAIResponsesFormatter` leaves out because its call isn't in the input.
+  **Who needs to act:** code with a `switch` that must cover every kind, or a
+  `Record<NormalizeEvent['kind'], …>`, which no longer typechecks.
+  **Migration:** add a case (or key) for the new kind, or give the `switch` a
+  `default:`. **Unchanged:** every existing kind and its fields, and code that
+  checks for single kinds. agent-framework, context-manager and connectome-host
+  have no such code, so none of them needs a new minimum version.
+
+### Added
+
+- `AnthropicAdapter` takes `onRateLimitHeaders`, called with
+  `{ model, status, headers }` for every HTTP response to a `complete`, `stream`
+  or cache-keepalive request, errors, retries and a 401 answered by a credential
+  refresh included. `headers` holds the response's `anthropic-ratelimit-*` and
+  `retry-after` headers and no others. What the callback throws or rejects with
+  is ignored. The report's type is exported as `RateLimitHeadersReport`.
+- A credential resolver can return a `tag` beside its `token`, a name of the
+  application's own that is never sent to the provider. `AnthropicAdapter`
+  passes it to `onRateLimitHeaders` as `credentialTag`, for each request the
+  tag of the credential it was sent with, so an answer to a token since
+  replaced can be told apart.
+
+- Claude Opus 5.6 and Claude Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`):
+  default pricing for Opus 5.6 at $4 input, $20 output, $5 and $8 for 5-minute and
+  1-hour cache writes and $0.20 for a cache read per million tokens, where it was
+  priced at Opus 5's row, and for Sonnet 5.6 cache reads at $0.10, where it took
+  Sonnet 5's $0.20; a 1,000,000-token window and 128,000 tokens of output from
+  `getDefaultModelLimits`, where each had none; and `temperature`, `top_p` and
+  `top_k` left out of their requests, which Anthropic documents a 400 for.
+  `ANTHROPIC_PRICING_LAST_VERIFIED` is now `2026-12-25`.
+
+- `ToolDefinition.eagerInputStreaming`: with the Anthropic and Bedrock
+  adapters, a tool that sets it is sent in native tool mode with Anthropic's
+  per-tool `eager_input_streaming: true` (fine-grained tool streaming), so
+  with `emitToolInputDeltas` its argument fragments arrive as the model
+  writes them instead of one finished parameter at a time. Off unless a tool
+  asks. The other adapters build their own tool shape: they send no such
+  field and report no fragments. Bedrock leaves it out for Claude Sonnet 4.5,
+  which refuses it there. A tool defined mid-conversation
+  (`defineTools`) is sent without it.
+- The Bedrock adapter reports a `tool_use` block's argument fragments
+  (`onToolInputDelta`), so `emitToolInputDeltas` streams them there as it
+  does with the Anthropic adapter.
+
+- **OpenAI Responses requests carry the caller's cache breakpoints.** A message's `cacheBreakpoint` becomes a `prompt_cache_breakpoint` on GPT-5.6 and later through the OpenAI API, where the formatter used to drop it: the API then cached only the newest message's end, and a change in the middle of a history, or more than about 20 messages between two calls, re-read everything after the head. OpenAI ignores a breakpoint on an assistant message, so it goes on the last user, developer or tool-output item up to the marked message. Earlier models and the ChatGPT-subscription backend are sent the same body as before.
+  - `OpenAIResponsesFormatter` marks the message's last item with `cache_control`, which `OpenAIResponsesAPIAdapter` translates or removes. A custom adapter that sends these items itself must remove it.
+  - Cache receipts and `details.cache.markersInRequest` count these markers, so a `kv-unified` layout weighs cache costs on OpenAI too.
+
+- Default pricing has a `gpt-6.1-sol` row, from OpenAI's pricing page (https://developers.openai.com/api/docs/pricing, Flagship models, Standard tier, short context of up to 272K input tokens), read 2026-11-25: $2 input, $10 output, $0.10 cached input, $2.50 for a 30-minute cache write and $5.00 for a 12-hour one (1.25× and 2.5× input, as the GPT-5.6 and GPT-6 rows with a write premium), per million tokens. So a host running it through the OpenAI or Codex path gets an `estimatedCost` instead of `[membrane:cost] no pricing for model "gpt-6.1-sol"` on every call (#249). Beside it, a `gpt-6.1-sol-healthcare` row at the same input, output and cached input, with the write at the input rate, since the page's Specialized models table lists no write price for it (read 2026-11-27); without its own row the prefix rule priced it by gpt-6.1-sol's premium.
+
+### Fixed
+
+- The two OpenAI adapters read a prompt-cache write into `usage.cacheCreationTokens`: `OpenAIResponsesAPIAdapter` from `usage.input_tokens_details.cache_write_tokens`, `OpenAIAdapter` (Chat Completions) from `usage.prompt_tokens_details.cache_write_tokens`. Under the cache-inclusive normalization the written tokens leave `inputTokens` and are priced on their own: every built-in OpenAI row carries `cacheWritePerMillion` — 1.25× input from GPT-5.6 on where OpenAI's page lists a write price (the guide's 30-minute rate), and the input rate where it lists none: GPT-5.5 and earlier, and `gpt-6-astra-law`, which gets its own row so the prefix rule no longer gives it `gpt-6-astra`'s premium. The Responses API's 12-hour writes (`cache_write_tokens_details.ttl_12h_tokens`) ride the long-TTL slot, `cacheCreation1hTokens`, whose docs now name both TTLs, and the GPT-5.6 and GPT-6 rows with a write premium price them at 2.5× input (`cacheWrite1hPerMillion`); Chat Completions reports no TTL split, so its writes are all priced at the 30-minute rate. For a call priced by one of these rows, through either OpenAI adapter or any adapter that reports an OpenAI model id, `estimatedCost.cacheWrite` is now a number where it was undefined: the writes' cost, or 0 when the provider reported no write count — `calculateCost`'s rule for any row with a rate, as for reads. Before, the field was not read, a write was counted and priced as ordinary input, and the GPT-5.6+ premium was missing from `estimatedCost`.
+- `gpt-5.6-cyber` has its own row from the page's specialized-models section ($12.50 / $1.25 / $15.625 / $31.25 / $75, short context only). A GPT-5.6 id the table has no row for (`gpt-5.6` itself, or a variant) has a `pricing: null` row, so a request for it is unpriced and warns rather than priced by the `gpt-5` row at a tenth of its rates. When such an id is the *served* model of a request for a priced one, `resolvePricing` still falls back to the requested model's row, as it does for every `null` row (#276).
+
+- `OpenAIResponsesFormatter` leaves out a function or custom tool output whose
+  call isn't in the input, converted from a `tool_result` or carried as a
+  native item (`rawItem`, `openaiResponsesItems`). OpenAI's Codex backend,
+  reached through a ChatGPT subscription, refuses such a
+  `function_call_output` ("No tool call found for function call output with
+  call_id …"), so the whole request failed there, as when a context window had
+  cut the call.
+  - Each output left out is reported: its message counts as altered in the
+    round report, and `hooks.onNormalize` hears a new `NormalizeEvent` kind,
+    `orphan_tool_result_dropped`.
+  - A `cacheBreakpoint` on a message whose output is left out marks the last
+    item sent up to the end of that message that isn't marked yet, as for a
+    message that sends nothing. If there is none, nothing is marked, and the
+    cache receipt has one marker fewer.
+  - `OpenAIResponsesAPIAdapter` in subscription mode does the same for messages
+    a host hands it in normalized form, and reports each output through
+    `onContentAltered`. With an API key, the adapter still sends the native
+    input it is handed without this check.
+  - With `previous_response_id` or `conversation` in `providerParams`, or an
+    `item_reference` in the input, the call may lie outside the input, so every
+    output is sent. A `beforeRequest` hook that adds one of these params is too
+    late: the output is already left out. A caller that runs the formatter
+    itself says so with the new `BuildOptions.continuesEarlierResponse`.
+  - An output after a compaction item (`compaction`, `compaction_summary` or
+    `context_compaction`) is always sent, since the compacted history may hold
+    its call. If the call really is missing, the request may still be refused,
+    as before. An output before the first compaction item is checked.
+  - A stored history that held such an output sends a different prefix after
+    the upgrade, so its first request misses the prompt cache from there on.
+  - Unchanged: outputs of other types, outputs without a `call_id`, a second
+    output for a call, and a call without a result still go out on Responses.
+    `NativeFormatter` and `AnthropicXmlFormatter` send a result without its
+    call as before.
+
+- Anthropic refuses a request when a workspace reaches its usage limit, and that refusal is now typed `auth`. Its text is "You have reached your specified workspace API usage limits. You will regain access on …". The same refusal without "workspace" was already `auth`. Before, a 400 with this text was typed `invalid_request`, and the same text with no status was typed `unknown`. So callers read that 400 as a fault of the request. But no change to the request fixes it.
+
 ## 0.10.4 — 2026-11-19
 
 ### Added
