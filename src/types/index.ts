@@ -79,6 +79,7 @@ export type {
   ResponseDetails,
   ResponseAnomaly,
   ToolUseWithEndTurnAnomaly,
+  ToolCallsSkippedAnomaly,
   RawAccess,
   NormalizedResponse,
   AbortedResponse,

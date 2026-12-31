@@ -3,6 +3,7 @@ import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
 import { trackProgress, type ProgressBounds, type ProgressTracker } from '../progress-bounds.js';
 import type { ProgressSeen, SendReport } from '../types/provider.js';
+import type { ContentBlock } from '../types/content.js';
 
 interface StreamErrorFrameFields {
   code?: unknown;
@@ -175,7 +176,13 @@ export interface StreamedToolCall {
  * OpenAI's API spec requires an index on each streamed tool call, but some
  * compatible servers are reported to leave it out (antra-tess/membrane#159).
  */
-export function streamedToolCalls(): { add(entry: unknown): void; calls(): StreamedToolCall[] } {
+export function streamedToolCalls(provider = 'openai'): { add(entry: unknown): void; calls(): StreamedToolCall[]; skipped(): number } {
+  // Lost calls only: an entry that carries nothing is judged once the stream is over,
+  // because it may continue a call that opens before or after it.
+  let discarded = 0;
+  const unplaced = new Set<unknown>();
+  const empty: (number | undefined)[] = [];
+  let skipped = 0;
   const indexed: StreamedToolCall[][] = [];
   const unindexed: StreamedToolCall[] = [];
   const byId = new Map<unknown, StreamedToolCall>();
@@ -183,16 +190,28 @@ export function streamedToolCalls(): { add(entry: unknown): void; calls(): Strea
   const open = (): StreamedToolCall => ({ id: '', type: 'function', function: { name: '', arguments: '' } });
   return {
     add(entry) {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        empty.push(undefined);
+        return;
+      }
       const tc = entry as { index?: unknown; id?: unknown; function?: { name?: unknown; arguments?: unknown } };
       const name = tc.function?.name;
-      if (!tc.id && !name && !tc.function?.arguments) return;
+      if (!tc.id && !name && !tc.function?.arguments) {
+        empty.push(streamIndex(tc.index));
+        return;
+      }
       const another = (c: StreamedToolCall): boolean => !!name && !!c.function.name && name !== c.function.name;
       let call: StreamedToolCall | undefined;
       let slot: StreamedToolCall[] | undefined;
       if (tc.index !== undefined && tc.index !== null) {
         const index = streamIndex(tc.index);
-        if (index === undefined) return;
+        if (index === undefined) {
+          // It names a call that cannot be placed, counted once per id; bare arguments are a stray piece.
+          if (tc.id) unplaced.add(tc.id);
+          else if (name) discarded++;
+          else empty.push(undefined);
+          return;
+        }
         slot = indexed[index] ??= [];
         const own = tc.id ? slot.filter((c) => c.id === tc.id).at(-1) : undefined;
         call = own ?? slot[slot.length - 1];
@@ -218,9 +237,23 @@ export function streamedToolCalls(): { add(entry: unknown): void; calls(): Strea
       if (tc.function?.arguments) call.function.arguments += tc.function.arguments;
       current = call;
     },
+    skipped: () => skipped,
     calls() {
+      // A call that never got a name cannot run: drop it before ids are minted, so it costs no id and no second warning.
+      const placed = [...Object.values(indexed).flat(), ...unindexed];
+      const all = placed.filter(hasToolName);
+      // An empty entry is a lost call only when nothing opened where it could belong:
+      // its own slot (or a call sent without one), or anywhere if it has none itself. A slot counts once.
+      const slots = new Set<number>();
+      let alone = 0;
+      for (const index of empty) {
+        if (index === undefined) alone += placed.length ? 0 : 1;
+        else if (!indexed[index]?.length && !unindexed.length) slots.add(index);
+      }
+      const lost = [...unplaced].filter((id) => !byId.has(id)).length;
+      skipped = discarded + lost + (placed.length - all.length) + alone + slots.size;
+      if (skipped > 0) console.warn(`[membrane:${provider}] skipped tool_calls entry: expected a non-empty string function.name`);
       // A tool result names its call by id alone, so every call comes back under an id of its own.
-      const all = [...Object.values(indexed).flat(), ...unindexed];
       const taken = new Set(all.map((c) => c.id));
       const seen = new Set<string>();
       const minted: string[] = [];
@@ -278,6 +311,42 @@ export function toolUseInputFromText(text: unknown): ToolUseInput {
 export function toolUseInputFromValue(value: unknown): ToolUseInput {
   if (value === undefined) return { input: {} };
   return isPlainObject(value) ? { input: value } : notAnObject(JSON.stringify(value), value);
+}
+
+const hasToolName = (tc: any): boolean => typeof tc?.function?.name === 'string' && tc.function.name !== '';
+
+/** How many entries of an OpenAI-shaped tool_calls toolUseBlocksFromCalls skips. */
+export function countSkippedToolCalls(toolCalls: unknown): number {
+  return Array.isArray(toolCalls) ? toolCalls.filter((tc) => !hasToolName(tc)).length : 0;
+}
+
+/**
+ * An OpenAI-shaped message's tool_calls as tool_use blocks. An entry without a
+ * non-empty string function.name is skipped, with one warning per message that
+ * does not log provider content (antra-tess/membrane#95); the adapter reports
+ * the count with countSkippedToolCalls. A call without a non-empty string id
+ * gets a call_N id, as on the stream path, so its result has something to pair with.
+ */
+export function toolUseBlocksFromCalls(toolCalls: unknown, provider: string): ContentBlock[] {
+  if (!Array.isArray(toolCalls)) return [];
+  const named = toolCalls.filter(hasToolName);
+  if (named.length < toolCalls.length) console.warn(`[membrane:${provider}] skipped tool_calls entry: expected a non-empty string function.name`);
+  const taken = new Set<unknown>(named.map((tc) => tc.id));
+  let n = 0;
+  let minted = false;
+  const blocks: ContentBlock[] = [];
+  for (const tc of named) {
+    let id: string = tc.id;
+    if (typeof id !== 'string' || id === '') {
+      while (taken.has(`call_${++n}`));
+      id = `call_${n}`;
+      taken.add(id);
+      minted = true;
+    }
+    blocks.push({ type: 'tool_use', id, name: tc.function.name, ...toolUseInputFromText(tc.function.arguments) });
+  }
+  if (minted) console.warn(`[membrane:${provider}] tool_calls entry without an id; minted a call_N id`);
+  return blocks;
 }
 
 /** Constant text, so a history that holds it serializes to the same bytes on every request (the prompt cache reads bytes). */

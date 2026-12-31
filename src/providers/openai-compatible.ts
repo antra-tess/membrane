@@ -20,7 +20,7 @@ import {
 import { errorFromThrown } from '../types/errors.js';
 import { isRawItemCarrier } from '../utils/fidelity.js';
 import { parseKeepingLongIntegers } from '../utils/long-integers.js';
-import { toolUseInputFromText, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
+import { toolUseBlocksFromCalls, countSkippedToolCalls, textOnlyToolResultContent, openAIImagePart, createCombinedSignal, SSELineParser, isDeadlineAbort, deadlineTimeoutError, throwOnStreamErrorFrame, assertTerminalEventObserved, streamedToolCalls, isEventObject, callerAbort } from './utils.js';
 import { requiresCompletionTokens, noTemperatureSupport, noStopSupport } from './openai.js';
 import { convertMcpMedia } from '../utils/mcp-media.js';
 
@@ -201,7 +201,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       let reasoning = '';
       let finishReason: string | undefined;
       let sawTerminalEvent = false;
-      const toolCalls = streamedToolCalls();
+      const toolCalls = streamedToolCalls('openai-compatible');
       let streamUsage: OpenAIResponse['usage'] | undefined;
 
       const processDataLine = (data: string): void => {
@@ -286,7 +286,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         message.tool_calls = placedToolCalls;
       }
 
-      return this.parseStreamedResponse(message, finishReason, request.model, streamUsage, openAIRequest);
+      return this.parseStreamedResponse(message, finishReason, request.model, streamUsage, openAIRequest, toolCalls.skipped());
 
     } catch (error) {
       throw callerAbort(options?.signal, error, openAIRequest) ?? this.handleError(error, openAIRequest);
@@ -507,10 +507,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const choice = response.choices[0];
     const message = choice?.message;
 
+    const content = this.messageToContent(message);
+    const skipped = countSkippedToolCalls(message?.tool_calls);
     return {
-      content: this.messageToContent(message),
+      content,
       stopReason: this.mapFinishReason(choice?.finish_reason),
       providerStopReason: choice?.finish_reason ?? undefined,
+      ...(skipped ? { skippedToolCalls: skipped } : {}),
       stopSequence: undefined,
       usage: {
         inputTokens: response.usage?.prompt_tokens ?? 0,
@@ -528,12 +531,15 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     finishReason: string | undefined,
     requestedModel: string,
     streamUsage?: OpenAIResponse['usage'],
-    rawRequest?: unknown
+    rawRequest?: unknown,
+    skippedToolCalls = 0
   ): ProviderResponse {
+    const content = this.messageToContent(message);
     return {
-      content: this.messageToContent(message),
+      content,
       stopReason: this.mapFinishReason(finishReason),
       providerStopReason: finishReason,
+      ...(skippedToolCalls ? { skippedToolCalls } : {}),
       stopSequence: undefined,
       usage: {
         inputTokens: streamUsage?.prompt_tokens ?? 0,
@@ -562,16 +568,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       if (text) content.push({ type: 'text', text });
     }
 
-    if (message.tool_calls) {
-      for (const tc of message.tool_calls) {
-        content.push({
-          type: 'tool_use',
-          id: tc.id,
-          name: tc.function.name,
-          ...toolUseInputFromText(tc.function.arguments),
-        });
-      }
-    }
+    content.push(...toolUseBlocksFromCalls(message.tool_calls, 'openai-compatible'));
     
     return content;
   }
@@ -683,16 +680,7 @@ export function fromOpenAIMessage(message: OpenAIMessage): ContentBlock[] {
     if (text) result.push({ type: 'text', text });
   }
 
-  if (message.tool_calls) {
-    for (const tc of message.tool_calls) {
-      result.push({
-        type: 'tool_use',
-        id: tc.id,
-        name: tc.function.name,
-        ...toolUseInputFromText(tc.function.arguments),
-      });
-    }
-  }
+  result.push(...toolUseBlocksFromCalls(message.tool_calls, 'openai-compatible'));
   
   return result;
 }
