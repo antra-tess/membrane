@@ -1,4 +1,4 @@
-import type { ContentBlock } from '../types/index.js';
+import type { ContentBlock, RedactedThinkingContent } from '../types/index.js';
 
 /**
  * Anthropic validates a thinking block's signature against its text, so a
@@ -67,6 +67,25 @@ export function stripThinkingForPrefill<T extends { thinking?: unknown; extra?: 
 export function isUnsignedThinking(block: unknown): boolean {
   const value = block as { type?: unknown; signature?: unknown } | null | undefined;
   return value?.type === 'thinking' && !value.signature;
+}
+
+/**
+ * Whether a `redacted_thinking` block carries a sign that OpenAI made it.
+ * Anthropic refuses reasoning it didn't encrypt (antra-tess/membrane#193). The
+ * Responses adapter puts `rawItem` and `outputIndex` on every one it makes, and
+ * `itemId` where the item has an id; Anthropic's has none of them. Any one is
+ * enough, since an application that edits a turn may have to remove `rawItem`.
+ * A block with none of them can be either provider's.
+ */
+export function isOpenAIRedactedThinking(block: unknown): boolean {
+  const value = block as Partial<RedactedThinkingContent> | null | undefined;
+  const item = value?.rawItem as { type?: unknown } | null | undefined;
+  return value?.type === 'redacted_thinking' && (
+    item?.type === 'reasoning'
+    || item?.type === 'compaction'
+    || typeof value.itemId === 'string'
+    || typeof value.outputIndex === 'number'
+  );
 }
 
 export function thinkingCarrierKey(block: ContentBlock): string {

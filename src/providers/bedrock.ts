@@ -276,11 +276,12 @@ export class BedrockAdapter implements ProviderAdapter {
   readonly name = 'bedrock';
   /**
    * Reports what it leaves out or replaces: media with no source object, a
-   * thinking block with no signature, an image whose data the API doesn't
-   * accept, which goes as the placeholder, a block in a tool_result's content
-   * other than text and a base64 or URL image, whitespace-only text, an
-   * error tool_result's image, which goes as a note, an error tool_result
-   * that would go with no content, which carries a note, and a passthrough
+   * thinking block with no signature, OpenAI's encrypted reasoning, an image
+   * whose data the API doesn't accept, which goes as the placeholder, a
+   * block in a tool_result's content other than text and a base64 or URL
+   * image, whitespace-only text, an error tool_result's image, which goes as
+   * a note, an error tool_result that would go with no content, which carries
+   * a note, and a passthrough
    * `messages` that replaces the built ones. Otherwise it carries message
    * content as built, each block at the top of a message built from the
    * API's fields for its type, in the wire's spellings and without a cache

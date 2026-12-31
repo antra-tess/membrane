@@ -8,7 +8,7 @@
 import { hasNonEmptyText, stripEmptyTextBlocks } from './empty-text.js';
 import { imageForRequest, urlImageForRequest } from './image-media.js';
 import { convertMcpMedia, isSourcelessMedia } from './mcp-media.js';
-import { isUnsignedThinking } from './thinking-carriers.js';
+import { isOpenAIRedactedThinking, isUnsignedThinking } from './thinking-carriers.js';
 
 type Block = Record<string, unknown>;
 
@@ -41,7 +41,7 @@ function isRecord(value: unknown): value is Block {
 }
 
 function hasNoWireForm(block: Block): boolean {
-  return isSourcelessMedia(block) || isUnsignedThinking(block);
+  return isSourcelessMedia(block) || isUnsignedThinking(block) || isOpenAIRedactedThinking(block);
 }
 
 function pick(block: Block, fields: readonly string[], apiOrder: boolean): Block {
