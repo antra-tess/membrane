@@ -55,6 +55,13 @@ export function isAcceptedImage(data: unknown): boolean {
   return format !== undefined && (RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType>).has(format);
 }
 
+/** The most base64 one image may hold, from
+ *  platform.claude.com/docs/en/build-with-claude/vision. The Claude API counts
+ *  binary megabytes ("image exceeds 10 MB maximum: 10725484 bytes > 10485760
+ *  bytes"); Bedrock's 5 MB is kept at the smaller, decimal reading. */
+export const ANTHROPIC_MAX_IMAGE_BASE64 = 10 * 1024 * 1024;
+export const BEDROCK_MAX_IMAGE_BASE64 = 5_000_000;
+
 export type ImageForRequest<T extends ImageMediaType = RasterImageMediaType> =
   | { mediaType: T; placeholder?: undefined }
   | { mediaType?: undefined; placeholder: { type: 'text'; text: string } };
@@ -63,6 +70,7 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
   data: unknown,
   declared: unknown,
   accepted: ReadonlySet<T> = RASTER_IMAGE_TYPES as ReadonlySet<ImageMediaType> as ReadonlySet<T>,
+  maxBase64 = Infinity,
 ): ImageForRequest<T> {
   if (typeof data !== 'string' || data === '') {
     console.warn('[membrane] image block stripped: no data');
@@ -72,6 +80,18 @@ export function imageForRequest<T extends ImageMediaType = RasterImageMediaType>
         text:
           '[system: an image that belongs here was NOT shown to you — it came without its data. ' +
           'You are not seeing this image.]',
+      },
+    };
+  }
+  if (data.length > maxBase64) {
+    const [is, over] = [data.length, maxBase64].map((n) => `${(n / 1e6).toFixed(1)} MB`);
+    console.warn(`[membrane] image block stripped: ${is} of base64, over ${over}`);
+    return {
+      placeholder: {
+        type: 'text',
+        text:
+          `[system: an image that belongs here was NOT shown to you — it is ${is} of base64, over the ${over} this request can carry. ` +
+          'You are not seeing this image. If it matters, ask for a smaller copy.]',
       },
     };
   }
@@ -119,10 +139,12 @@ export function dataUrlImage(url: unknown): { data: string; declared: string | u
   return { data, declared: type || undefined, base64 };
 }
 
-export function urlImageForRequest(url: string): UrlImageForRequest {
+/** A `data:` URL is checked as a base64 image is, against `maxBase64`; any
+ *  other URL goes as it is, since its bytes aren't here to check. */
+export function urlImageForRequest(url: string, maxBase64 = Infinity): UrlImageForRequest {
   const inline = dataUrlImage(url);
   if (!inline) return { url };
-  const image = imageForRequest(inline.data, inline.declared);
+  const image = imageForRequest(inline.data, inline.declared, RASTER_IMAGE_TYPES, maxBase64);
   if (image.placeholder) return { placeholder: image.placeholder };
   const labelled = inline.base64 && inline.declared?.trim().toLowerCase() === image.mediaType
     && url.endsWith(`,${inline.data}`);
