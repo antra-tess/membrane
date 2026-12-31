@@ -390,6 +390,21 @@ const NON_RETRYABLE_RATE_LIMIT_CODES = new Set([
 const CONTEXT_LENGTH_PATTERN =
   /context[ _-]?(?:length|limit|window)|maximum context|too many tokens|token limit|(?:prompt|input)(?: is)? too long|exceeds? the maximum number of (?:input )?tokens|input token count/i;
 
+/**
+ * OpenAI's words for a single request over the whole per-minute token limit,
+ * which no wait fixes: "Request too large for <model> in organization <org> on
+ * tokens per min (TPM): Limit N, Requested M. The input or output tokens must
+ * be reduced in order to run successfully." Either sentence is enough.
+ */
+const REQUEST_OVER_LIMIT_PATTERN = /\brequest too large for (?:(?!\. ).){0,300}\btokens per min|\btokens must be reduced\b/i;
+
+/**
+ * Words that make such a message about what is left of the limit, or about an
+ * earlier request, which a wait can fix. An ordinary rate limit says "Limit N,
+ * Used U, Requested M".
+ */
+const PASSING_LIMIT_PATTERN = /\b(?:remaining|available|left|last|previous|prior|earlier)\b|\bused:?\s*\d/i;
+
 const RATE_LIMIT_PATTERN = /\b429\b|(?<![a-z])rate[ _-]?limit|too many requests/i;
 
 const SERVER_STATUS_PATTERN = /\b(500|502|503|504|529)\b/;
@@ -611,6 +626,7 @@ function classifyByStatus(
   message: string,
   reason?: string,
   terminalQuota = false,
+  overLimit = false,
 ): { type: MembraneErrorType; retryable: boolean } {
   const normalizedCode = code?.toLowerCase() ?? '';
 
@@ -620,7 +636,8 @@ function classifyByStatus(
     return { type: 'auth', retryable: false };
   }
   if (status === 429) {
-    return { type: 'rate_limit', retryable: !NON_RETRYABLE_RATE_LIMIT_CODES.has(normalizedCode) && !terminalQuota };
+    const retryable = !NON_RETRYABLE_RATE_LIMIT_CODES.has(normalizedCode) && !terminalQuota;
+    return retryable && overLimit ? { type: 'context_length', retryable: false } : { type: 'rate_limit', retryable };
   }
   if (status === 408) return { type: 'timeout', retryable: true };
   if (status === 401 || status === 402 || status === 403) return { type: 'auth', retryable: false };
@@ -664,6 +681,10 @@ export function errorFromProviderStatus(params: {
   retryAfterMs?: number | undefined;
   /** A provider code carried outside the body (Bedrock's `x-amzn-ErrorType` header), used when the body names none. */
   code?: string | undefined;
+  /** Whether a `status` of 429 whose message says the request itself is over
+   *  the limit is a final `context_length`. For an HTTP answer's own status,
+   *  not one read from an error object in a stream or a 200 body. */
+  overLimitIsFinal?: boolean;
   rawError?: unknown;
   rawRequest?: unknown;
 }): MembraneError {
@@ -682,9 +703,11 @@ export function errorFromProviderStatus(params: {
   const ownText = fields.message ?? (params.body === undefined ? params.message : undefined);
   const evidence = [ownText, fields.upstreamMessage].filter((text): text is string => !!text).join('\n');
 
+  const overLimit = params.overLimitIsFinal === true && params.status === 429
+    && REQUEST_OVER_LIMIT_PATTERN.test(evidence) && !PASSING_LIMIT_PATTERN.test(evidence);
   const classification =
     status !== undefined
-      ? { ...classifyByStatus(status, code, evidence, fields.reason, fields.terminalQuota), httpStatus: status }
+      ? { ...classifyByStatus(status, code, evidence, fields.reason, fields.terminalQuota, overLimit), httpStatus: status }
       : classifyMessage(fields.upstreamMessage ? `${message}\n${fields.upstreamMessage}` : message, evidence);
   const retryAfterMs = params.retryAfterMs ?? fields.retryAfterMs
     ?? (classification.retryable && (classification.type === 'rate_limit' || classification.type === 'server')
@@ -714,6 +737,7 @@ export function errorFromHttpResponse(
     body: parsedBody,
     retryAfterMs: parseRetryAfterHeader(response.headers?.get('retry-after')),
     code: amznErrorType(response.headers?.get('x-amzn-errortype')),
+    overLimitIsFinal: true,
     rawRequest,
   });
 }
