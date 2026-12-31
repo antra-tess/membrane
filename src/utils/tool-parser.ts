@@ -468,7 +468,7 @@ function imageNote(block: Extract<ToolResultContentBlock, { type: 'image' }>): s
   return `[Image: ${image.mediaType}, ~${sizeKb}KB, not shown to you]`;
 }
 
-function renderResultContentString(result: ToolResult): string {
+function renderResultContentString(result: ToolResult, separator = '\n'): string {
   if (typeof result.content === 'string') {
     return result.content;
   }
@@ -481,7 +481,7 @@ function renderResultContentString(result: ToolResult): string {
       parts.push(imageNote(block));
     }
   }
-  return parts.join('\n');
+  return parts.join(separator);
 }
 
 /**
@@ -499,8 +499,8 @@ function renderResultContentString(result: ToolResult): string {
  *
  * Errors render as <error>…</error> inside <function_results>. No
  * tool_use_id attributes on the wire (a Messages-API concept — the
- * store keeps the linkage on the blocks); content rides raw unless it
- * contains structural tags (then escaped).
+ * store keeps the linkage on the blocks). Escape structural tags and
+ * protect literal entities that the result parser would otherwise decode.
  */
 export function formatToolResults(results: ToolResult[]): string {
   const parts: string[] = ['<function_results>'];
@@ -527,7 +527,9 @@ export function formatToolResults(results: ToolResult[]): string {
 }
 
 function guardResultContent(s: string): string {
-  return STRUCTURAL_TAG_RE.test(s) ? escapeXml(s) : s;
+  if (STRUCTURAL_TAG_RE.test(s)) return escapeXml(s);
+  // Protect only references decoded by unescapeXml. Leave ordinary text and markup readable.
+  return s.replace(/&(?=(?:amp|lt|gt|quot|apos);)/g, '&amp;');
 }
 
 function resultOpenXml(result: ToolResult): string {
@@ -1122,22 +1124,9 @@ export function formatToolResultsForSplitTurn(results: ToolResult[]): SplitTurnC
 }
 
 function formatSingleResultXml(result: ToolResult): string {
-  let xml = resultOpenXml(result);
-
-  if (typeof result.content === 'string') {
-    xml += guardResultContent(result.content);
-  } else if (Array.isArray(result.content)) {
-    for (const block of result.content) {
-      if (block.type === 'text') {
-        xml += guardResultContent(block.text);
-      } else if (block.type === 'image') {
-        xml += guardResultContent(imageNote(block));
-      }
-    }
-  }
-
-  xml += resultCloseXml(result);
-  return xml;
+  // Adjacent blocks after the image split can form an entity across their boundary.
+  const content = renderResultContentString(result, '');
+  return resultOpenXml(result) + guardResultContent(content) + resultCloseXml(result);
 }
 
 export interface SplitResultsRound {

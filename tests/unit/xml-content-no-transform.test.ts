@@ -84,7 +84,7 @@ describe('parameter values are byte-untouched on the WRITE polarity', () => {
   }
 });
 
-describe('tool-result bodies are byte-untouched', () => {
+describe('tool-result bodies round-trip unchanged', () => {
   const roundTrip = (content: string): { wire: string; readBack: unknown } => {
     const wire = formatToolResults([
       { toolUseId: 'ite1', toolName: 'zz_no_transform_tool', content, isError: false },
@@ -102,9 +102,10 @@ describe('tool-result bodies are byte-untouched', () => {
     });
   }
 
-  it('writes entity TEXT to the wire raw, without blanket escaping', () => {
-    const { wire } = roundTrip(zzEntityText);
-    expect(wire).toContain(zzEntityText);
-    expect(wire).not.toContain('&amp;lt;');
+  it('protects entity text from decoding without escaping ordinary markup', () => {
+    const payload = `${zzMarkup} ${zzEntityText}`;
+    const { wire, readBack } = roundTrip(payload);
+    expect(wire).toContain(`${zzMarkup} zz-entity-text: &amp;lt;zz-b&amp;gt; and &amp;amp; zz-raw`);
+    expect(readBack).toBe(payload);
   });
 });
