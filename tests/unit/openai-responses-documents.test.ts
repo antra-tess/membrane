@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Membrane } from '../../src/membrane.js';
 import { OpenAIResponsesFormatter } from '../../src/formatters/openai-responses.js';
 import type { BuildOptions } from '../../src/formatters/types.js';
@@ -29,7 +29,8 @@ function pdf(size = 1000): string {
 const wrapped = (data: string, width: number) => `\r\n${data.replace(new RegExp(`.{${width}}`, 'g'), '$&\r\n')}`;
 const dataUrl = (data: string) => `data:application/pdf;base64,${data}`;
 const file = (data = pdf(), filename = 'document.pdf') => ({ type: 'input_file', filename, file_data: dataUrl(data) });
-const note = (kb = 1, type = 'application/pdf') => ({ type: 'input_text', text: `[Document: ${type}, ~${kb}KB, not shown to you]` });
+const note = (kb = 1, type = 'application/pdf', name = '') =>
+  ({ type: 'input_text', text: `[Document${name && ` ${name}`}: ${type}, ~${kb}KB, not shown to you]` });
 const text = (value: string) => ({ type: 'text', text: value });
 const document = (data = pdf(), mediaType = 'application/pdf', extra: object = {}) =>
   ({ type: 'document', source: { type: 'base64', data, mediaType }, ...extra });
@@ -42,6 +43,7 @@ function build(messages: NormalizedMessage[], options: Partial<BuildOptions> = {
   return { items, parts: items.flatMap((item) => item?.content ?? []), altered: [...fidelity.altered] };
 }
 
+beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}); });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -70,8 +72,19 @@ describe('a document in a user message, built by OpenAIResponsesFormatter', () =
     ['Report.PDF', 'Report.PDF'],
     ['Report.pdf ', 'Report.pdf'],
     ['cut \ud83d', 'cut \ufffd.pdf'],
+    ['two\r\nlines.pdf', 'two lines.pdf'],
   ])('filename %j is sent as %s', (filename, sent) => {
     expect(build([from('User', document(pdf(), 'application/pdf', { filename }))]).parts).toEqual([file(pdf(), sent)]);
+  });
+
+  it.each([
+    ['plan.pdf', 'plan.pdf'],
+    [' $& notes ', '$& notes'],
+    ['cut \ud83d', 'cut \ufffd'],
+    ['two\r\nlines.pdf', 'two lines.pdf'],
+    [' ', ''],
+  ])('a note names the file %j', (filename, named) => {
+    expect(build([from('User', document(pdf(), 'application/pdf', { filename }))], {}).parts).toEqual([note(1, 'application/pdf', named)]);
   });
 
   it.each([
@@ -79,6 +92,7 @@ describe('a document in a user message, built by OpenAIResponsesFormatter', () =
     ['with another label', document(pdf(), 'application/octet-stream')],
     ['with line breaks in its base64', document(wrapped(pdf(), 76))],
     ['with a line break in its first bytes', document(wrapped(pdf(), 4))],
+    ['with a long run of spaces before its base64', document(' '.repeat(100) + pdf())],
   ])('a PDF %s goes the same way', (_name, block) => {
     expect(build([from('User', block)]).parts).toEqual([file()]);
   });
@@ -118,8 +132,6 @@ describe('a document in a user message, built by OpenAIResponsesFormatter', () =
 });
 
 describe('PDFs and the request byte cap', () => {
-  const warn = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
-
   it.each([
     ['', pdf(3000)],
     [' with line breaks in its base64', wrapped(pdf(3000), 76)],
@@ -128,15 +140,22 @@ describe('PDFs and the request byte cap', () => {
     const full = JSON.stringify(build(messages).items).length;
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(full));
     expect(build(messages).parts[1].type).toBe('input_file');
-    const warned = warn();
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(full - 1));
-    expect(build(messages).parts[1]).toEqual(note(3));
-    expect(warned).toHaveBeenCalledTimes(1);
+    expect(build(messages).parts[1]).toEqual(note(3, 'application/pdf', 'a "b".pdf'));
+  });
+
+  it('the warning for a PDF without room comes once, not with every build', () => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '10000');
+    const messages = (...sizes: number[]) => sizes.map((size) => from('User', document(pdf(size))));
+    vi.mocked(console.warn).mockClear();
+    for (let i = 0; i < 3; i++) build(messages(8101, 8102));
+    expect(vi.mocked(console.warn).mock.calls).toEqual([[expect.stringContaining('2 PDF(s)')]]);
+    build(messages(8101, 8102, 8103));
+    expect(console.warn).toHaveBeenCalledTimes(2);
   });
 
   it('the newest PDFs that fit are sent, and one too large for any request costs the others nothing', () => {
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '10000');
-    warn();
     const { parts, altered } = build([3000, 3001, 3002, 9000].map((bytes) => from('User', document(pdf(bytes)))));
     expect(parts).toEqual([note(3), file(pdf(3001)), file(pdf(3002)), note(9)]);
     expect(altered.sort()).toEqual([0, 3]);
@@ -144,7 +163,6 @@ describe('PDFs and the request byte cap', () => {
 
   it('a history whose PDFs together pass the cap many times is never serialized whole', () => {
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '20000');
-    warn();
     const messages = Array.from({ length: 40 }, () => from('User', document(pdf(9000))));
     const stringify = vi.spyOn(JSON, 'stringify');
     const { parts } = build(messages);
@@ -159,7 +177,6 @@ describe("PDFs and OpenAI's 50 MB of files, with the request byte cap raised", (
   const MB = 1_000_000;
   const kinds = (messages: NormalizedMessage[]) => {
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(1000 * MB));
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { parts, altered } = build(messages);
     return { kinds: parts.map((part) => part.type), altered: altered.sort() };
   };
@@ -169,11 +186,17 @@ describe("PDFs and OpenAI's 50 MB of files, with the request byte cap raised", (
     expect(kinds([from('User', document(pdf(50 * MB)))])).toEqual({ kinds: ['input_text'], altered: [0] });
   });
 
-  it('the newest files that together stay within the limit are sent, on every turn', () => {
-    const history = [10 * MB, 10 * MB + 1, 20 * MB, 20 * MB].map((bytes) => from('User', document(pdf(bytes))));
-    const sent = ['input_file', 'input_text', 'input_file', 'input_file'];
-    expect(kinds(history)).toEqual({ kinds: sent, altered: [1] });
-    expect(kinds([...history, from('User', text('continue'))])).toEqual({ kinds: [...sent, 'input_text'], altered: [1] });
+  it('files are sent from the newest back to the first that does not fit, and older ones are noted', () => {
+    const history = [1 * MB, 10 * MB + 1, 20 * MB, 20 * MB].map((bytes) => from('User', document(pdf(bytes))));
+    const sent = ['input_text', 'input_text', 'input_file', 'input_file'];
+    expect(kinds(history)).toEqual({ kinds: sent, altered: [0, 1] });
+    expect(kinds([...history, from('User', text('continue'))])).toEqual({ kinds: [...sent, 'input_text'], altered: [0, 1] });
+  });
+
+  it('as a history grows, a file can become a note, and a note stays one', () => {
+    const history = [15, 30, 10, 25, 60, 5, 20, 1].map((size) => from('User', document(pdf(size * MB))));
+    const turns = history.map((_, i) => kinds(history.slice(0, i + 1)).kinds.map((kind) => (kind === 'input_file' ? 'F' : '-')).join(''));
+    expect(turns).toEqual(['F', 'FF', '-FF', '--FF', '--FF-', '--FF-F', '---F-FF', '-----FFF']);
   });
 
   it('the inline files of native items count, and go as given', () => {
@@ -181,8 +204,9 @@ describe("PDFs and OpenAI's 50 MB of files, with the request byte cap raised", (
     const call = { type: 'function_call', call_id: 'c', name: 'fetch', arguments: '{}' };
     const inOutput = { type: 'function_call_output', call_id: 'c', output: [file(pdf(20 * MB))] };
     const native = { ...from('User', text('')), metadata: { openaiResponsesItems: [inMessage, call, inOutput] } } as NormalizedMessage;
-    const messages = [native, from('User', document(pdf(10 * MB)), document(pdf(10 * MB + 1)))];
-    expect(kinds(messages)).toEqual({ kinds: ['input_file', 'input_file', 'input_file', 'input_text'], altered: [1] });
+    const messages = [native, from('User', document(pdf(10 * MB)))];
+    expect(kinds(messages)).toEqual({ kinds: ['input_file', 'input_file', 'input_file'], altered: [] });
+    expect(kinds([native, from('User', document(pdf(10 * MB + 1)))])).toEqual({ kinds: ['input_file', 'input_file', 'input_text'], altered: [1] });
     const { items } = build(messages);
     expect(items[0] === inMessage && items[2] === inOutput).toBe(true);
   });
@@ -274,7 +298,6 @@ describe('a document in a user message, sent by Membrane', () => {
 
   it('a request is refused, and not sent without the file, when even the note does not fit', async () => {
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '1024');
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
     const long = text('a'.repeat(900));
     expect((await send(api(), [from('User', long)])).input).toHaveLength(1);
     await expect(send(api(), [from('User', long, document())])).rejects.toThrow('request exceeds the byte cap');

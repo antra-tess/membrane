@@ -198,7 +198,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
           (item as { role?: unknown }).role === 'system'));
 
     // `sent`, not `items`: a left-out output's file takes none of the room.
-    const noted = options.inputFiles ? attachPdfs(sent, documents, options.inputFiles.maxSizeBytes) : documents;
+    const noted = options.inputFiles ? attachPdfs(sent, documents, options.inputFiles) : documents;
     for (const { index } of noted) options.fidelity?.alter(index);
 
     return {
