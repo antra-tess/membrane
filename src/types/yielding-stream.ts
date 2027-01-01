@@ -429,10 +429,11 @@ export interface YieldingStreamOptions {
    * (`retryable`, and a stated wait on `retryAfterMs`), and `hooks.onError`,
    * which is asked before each retry, isn't asked. A deadline of the call's
    * own ends it with an `aborted` event whose reason is `'timeout'`, with
-   * retries on or off. Two sends stay: a refusal re-issue, which a call in
-   * native tool mode asks for with `refusalRetries`, and the one resend with
-   * refreshed credentials that an adapter with a credential resolver makes
-   * after an HTTP 401.
+   * retries on or off. Three sends stay: the one with notes instead of files
+   * after the API refuses a PDF that OpenAIResponsesFormatter attached, a
+   * refusal re-issue, which a call in native tool mode asks for with
+   * `refusalRetries`, and the one resend with refreshed credentials that an
+   * adapter with a credential resolver makes after an HTTP 401.
    */
   retry?: boolean;
 

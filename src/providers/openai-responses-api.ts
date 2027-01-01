@@ -138,9 +138,9 @@ export interface OpenAIResponsesAPIAdapterConfig {
   /** Whether the endpoint takes `input_file` parts, so that a PDF in a user
    * message or a tool result goes as a file and not as a note, where
    * OpenAIResponsesFormatter builds the input (`ProviderAdapter.acceptsInputFiles`).
-   * Defaults to true in API mode on OpenAI's own hosts, and to false for a
-   * subscription or any other baseURL. Set false to send notes only, for PDFs
-   * already in the history too. */
+   * Defaults to true in API mode on OpenAI's own hosts and in subscription mode
+   * on its default endpoint, and to false for any other baseURL. Set false to
+   * send notes only, for PDFs already in the history too. */
   acceptsInputFiles?: boolean;
   /** Optional OpenAI organization ID. */
   organization?: string;
@@ -231,7 +231,9 @@ export class OpenAIResponsesAPIAdapter implements ProviderAdapter {
     this.apiKey = config.apiKey ?? process.env.OPENAI_API_KEY ?? '';
     this.baseURL = (config.baseURL ?? (this.subscription ? 'https://chatgpt.com/backend-api/codex' : 'https://api.openai.com/v1')).replace(/\/$/, '');
     this.acceptsInputFiles = config.acceptsInputFiles
-      ?? (!this.subscription && /^https:\/\/([a-z]+\.)?api\.openai\.com(:443)?(\/|$)/i.test(this.baseURL));
+      ?? (this.subscription
+        ? /^https:\/\/chatgpt\.com(:443)?\/backend-api\/codex\/?$/i
+        : /^https:\/\/([a-z]+\.)?api\.openai\.com(:443)?(\/|$)/i).test(this.baseURL);
     this.organization = config.organization;
     this.project = config.project;
     this.defaultMaxTokens = config.defaultMaxTokens ?? 4096;

@@ -102,8 +102,12 @@ export interface BuildOptions {
    * a PDF of up to `maxSizeBytes` in a user message or a tool result as one, if
    * the request has room for it. Unset, or for any other document, it sends a
    * note, except that one with no inline base64 in a tool result stays as JSON.
+   * PDFs are known by the SHA-256 of their bytes, in hex. One in `refused` is
+   * always a note. `accept` is asked for each other PDF there is room for,
+   * newest first; one it returns false for is a note this time, and keeps its
+   * room.
    */
-  inputFiles?: { maxSizeBytes?: number };
+  inputFiles?: { maxSizeBytes?: number; refused?: ReadonlySet<string>; accept?: (digest: string) => boolean };
 
   /** Custom content for the synthetic user message when first message is assistant role.
    *  In prefill formatters: defaults to '<cmd>cat untitled.txt</cmd>' with a CLI simulation

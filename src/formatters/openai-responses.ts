@@ -201,7 +201,7 @@ export class OpenAIResponsesFormatter implements PrefillFormatter {
     // A left-out output's files, native or converted, take none of the room.
     const leftOut = new Set([...callLess].map((at) => items[at]!.output));
     const placed = documents.filter(({ content }) => !leftOut.has(content));
-    const noted = options.inputFiles ? attachPdfs(sent, placed, options.inputFiles.maxSizeBytes) : placed;
+    const noted = options.inputFiles ? attachPdfs(sent, placed, options.inputFiles) : placed;
     for (const { index } of noted) options.fidelity?.alter(index);
 
     return {

@@ -77,11 +77,11 @@ async function send(
 describe.each([
   ['OpenAIResponsesFormatter, API mode', () => new OpenAIResponsesFormatter(), api, true],
   ['OpenAIResponsesFormatter, another endpoint', () => new OpenAIResponsesFormatter(), () => api({ baseURL: 'http://localhost:1/v1' }), false],
-  ['OpenAIResponsesFormatter, subscription', () => new OpenAIResponsesFormatter(), subscription, false],
-  ['NativeFormatter, subscription', () => new NativeFormatter(), subscription, false],
-  ['OpenAIResponsesFormatter, subscription told it takes files', () => new OpenAIResponsesFormatter(), () => subscription({ acceptsInputFiles: true }), true],
+  ['OpenAIResponsesFormatter, subscription', () => new OpenAIResponsesFormatter(), subscription, true],
+  ['OpenAIResponsesFormatter, subscription on another endpoint', () => new OpenAIResponsesFormatter(), () => subscription({ baseURL: 'http://localhost:1/codex' }), false],
+  ['OpenAIResponsesFormatter, subscription on another endpoint told it takes files', () => new OpenAIResponsesFormatter(), () => subscription({ baseURL: 'http://localhost:1/codex', acceptsInputFiles: true }), true],
   // The adapter converts this formatter's results itself, with notes only.
-  ['NativeFormatter, subscription told it takes files', () => new NativeFormatter(), () => subscription({ acceptsInputFiles: true }), false],
+  ['NativeFormatter, subscription', () => new NativeFormatter(), subscription, false],
 ] as const)('media in a tool result: %s', (_name, formatter, adapter, takesFiles) => {
   it(`a PDF goes as a ${takesFiles ? 'file' : 'note'}, audio as a note, with an image beside them or not`, async () => {
     const { outputs, altered } = await send(adapter(), formatter(), [

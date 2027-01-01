@@ -240,8 +240,10 @@ export interface StreamOptions {
    * stated wait on `retryAfterMs`), and `hooks.onError`, which is asked
    * before each retry, isn't asked. A deadline of the call's own ends it with
    * an `AbortedResponse` whose reason is `'timeout'`, with retries on or off.
-   * One other send stays: the one resend with refreshed credentials that an
-   * adapter with a credential resolver makes after an HTTP 401.
+   * Two other sends stay: the one with notes instead of files after the API
+   * refuses a PDF that OpenAIResponsesFormatter attached, and the one resend
+   * with refreshed credentials that an adapter with a credential resolver
+   * makes after an HTTP 401.
    */
   retry?: boolean;
 
@@ -319,10 +321,11 @@ export interface CompleteOptions {
    * failed requests, whatever the error and whatever the config says: the
    * failure is thrown as it came, with the provider's advice on it
    * (`retryable`, and a stated wait on `retryAfterMs`), and `hooks.onError`,
-   * which is asked before each retry, isn't asked. Two sends stay: a refusal
-   * re-issue, which the call asks for with `refusalRetries`, and the one
-   * resend with refreshed credentials that an adapter with a credential
-   * resolver makes after an HTTP 401.
+   * which is asked before each retry, isn't asked. Three sends stay: the one
+   * with notes instead of files after the API refuses a PDF that
+   * OpenAIResponsesFormatter attached, a refusal re-issue, which the call asks
+   * for with `refusalRetries`, and the one resend with refreshed credentials
+   * that an adapter with a credential resolver makes after an HTTP 401.
    */
   retry?: boolean;
 
