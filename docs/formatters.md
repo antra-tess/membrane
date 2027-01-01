@@ -83,19 +83,29 @@ A prompt string may seed a parser through `assistantPrefill` without being an as
 
 The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
 
-A document block in a user message goes as a note, `[Document: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts; set it in the adapter's config to `true` for another endpoint that takes files, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Neither this setting nor the limits below change native items: their `input_file` parts go as given.
+A document block in a user message goes as a note, `[Document <filename>: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts and in subscription mode on its default endpoint; set it in the adapter's config to `true` for another endpoint that takes files, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Neither this setting nor the limits below change native items: their `input_file` parts go as given.
 
 This starts with a document block that reaches the formatter. A host that turns a channel attachment into text first sends only that text.
 
-A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. Newer PDFs are placed first, without changing message order, so an older one can become a note as the conversation grows.
+A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. PDFs are placed from the newest back to the first that doesn't fit, without changing message order, and every older one is a note. Only a PDF too large for any request is passed over. So as the conversation grows, a PDF can go from file to note but not back, and each such change ends the prompt cache's match at that message.
 
 - **The request cap.** Membrane budgets the formatter's serialized messages in JavaScript string units (`MEMBRANE_MAX_REQUEST_BYTES`, default 28 × 1024²), not the final HTTP body in bytes. If even the notes don't fit, membrane's default size check still rejects the request.
 - **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count, except in a tool output that is left out because its call isn't in the input. Membrane can't determine the size of files referenced by ID or URL.
 
+**A PDF the API can't read.** Membrane checks only the `%PDF-` prefix. Where the API refuses a request with the code `invalid_file`, and the formatter attached PDFs to it, membrane sends it once more with all of them as notes. This happens on every entry point, with `retry: false` too, but not once a stream has sent something. The error doesn't name the file, so if the retry goes through, membrane works out which PDF to hold back:
+
+- A PDF that went through before isn't blamed while there is a new one to blame. From the next request on it goes as a file again.
+- If one PDF is left to blame, it stays a note.
+- If several are, the following requests take one of them at a time. The good ones come back as files, and each bad one is refused once more, as a rule, before it stays a note.
+
+Only after such a refusal does a note become a file again.
+
+`Membrane` keeps this in memory, per instance, so after a restart a bad PDF is refused once more. A PDF held back still counts toward the limits above, so that no older note becomes a file in its place. Code that calls `buildMessages` itself can hold PDFs back with `inputFiles.accept`.
+
 Two things aren't checked:
 
-- **Context size.** PDFs in the history go with every request and use input tokens. A byte limit can exclude large files but can't guarantee that even a small PDF fits the model's window.
-- **Whether the API can read it.** Membrane checks the `%PDF-` prefix, not readability or the model. A damaged or password-protected PDF may fail on every replay, and so may any PDF on a model without image input.
+- **Context size.** PDFs in the history go with every request and use input tokens. A byte limit can exclude large files but can't guarantee that even a small PDF fits the model's window. Membrane also sends no `detail` with a file: by OpenAI's file-inputs guide the default, `auto`, means `high` on GPT-5.6 and later, and `detail: 'low'`, which a `beforeRequest` hook can set on the `input_file` parts, costs fewer tokens.
+- **Whether the model takes images.** OpenAI's guide says reading a PDF needs a model with image input. On another model, every request with a PDF may fail.
 
 ## Prefill compatibility
 
