@@ -88,13 +88,15 @@ describe.each([
       [text('here'), media('image', PNG, 'image/png'), pdf(PDF, { filename: 'plan' }), mp3()],
       [text('here'), pdf()],
       [mp3()],
+      [media('document', base64('PK'), 'application/zip', { filename: 'a "b".zip' })],
     ]);
     expect(outputs).toEqual([
-      [sentText('here'), sentImage, takesFiles ? sentFile(PDF, 'plan.pdf') : sentText(PDF_NOTE), sentText(MP3_NOTE)],
+      [sentText('here'), sentImage, takesFiles ? sentFile(PDF, 'plan.pdf') : sentText(PDF_NOTE.replace(':', ' plan:')), sentText(MP3_NOTE)],
       takesFiles ? [sentText('here'), sentFile()] : sentString('here', PDF_NOTE),
       sentString(MP3_NOTE),
+      sentString('[Document a "b".zip: application/zip, ~0KB, not shown to you]'),
     ]);
-    expect(altered).toEqual(takesFiles ? [0, 2] : [0, 1, 2]);
+    expect(altered).toEqual(takesFiles ? [0, 2, 3] : [0, 1, 2, 3]);
   });
 
   it("MCP's form goes the same way", async () => {
@@ -161,6 +163,23 @@ describe('the limits on PDFs', () => {
     expect(outputs.map((output) => output.at(-1))).toEqual(Array(5).fill(sentFile()));
     expect(altered).toEqual([1, 2, 3]);
   });
+});
+
+it("OpenAI's file limit counts the PDFs of messages and tool results together, and none comes back as the history grows", () => {
+  vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', '1000000000');
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const big = (megabytes: number) => pdf(base64('%PDF-1.4 '.padEnd(megabytes * 1_000_000, ' ')), { filename: `${megabytes}.pdf` });
+  const user = (...content: unknown[]) => ({ participant: 'User', content });
+  const result = (id: string, ...content: unknown[]) => [
+    { participant: 'Agent', content: [{ type: 'tool_use', id, name: 'fetch', input: {} }] }, user({ type: 'tool_result', toolUseId: id, content }),
+  ];
+  const sent = (messages: unknown[]) => (new OpenAIResponsesFormatter().buildMessages(messages as NormalizedMessage[],
+    { participantMode: 'multiuser', assistantParticipant: 'Agent', inputFiles: {} }).messages as any[])
+    .flatMap((item) => item.content ?? item.output ?? [])
+    .map((part) => part.filename ?? part.text.replace(/^\[Document (.*?):.*/, 'note $1'));
+  const history = [...result('a', big(15)), user(big(30)), ...result('c', big(10))];
+  expect(sent(history)).toEqual(['note 15.pdf', '30.pdf', '10.pdf']);
+  expect(sent([...history, user(big(25))])).toEqual(['note 15.pdf', 'note 30.pdf', '10.pdf', '25.pdf']);
 });
 
 describe('media in a tool result whose call isn\'t in the input', () => {

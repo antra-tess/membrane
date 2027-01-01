@@ -1,7 +1,7 @@
 import type { ProviderRequest } from '../types/index.js';
 import type { DocumentContent, TextContent } from '../types/content.js';
 import { inlineDataPlaceholder } from '../formatters/normalize-tool-pairs.js';
-import { isPdf, type NotedDocument } from '../utils/document-media.js';
+import { isPdf, responsesDocumentNote, type NotedDocument } from '../utils/document-media.js';
 import { isRawItemCarrier } from '../utils/fidelity.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
@@ -242,7 +242,7 @@ export function responsesToolOutput(
     (block.type === 'image' || block.type === 'input_image' || mayGoAsFile(block)))) {
     return {
       output: JSON.stringify(content.map((block) => {
-        const note = isObject(block) ? inlineDataPlaceholder(block) : undefined;
+        const note = isObject(block) ? inlineMediaNote(block) : undefined;
         return note === undefined ? block : { type: 'text', text: note };
       })),
       loses: content.some((block) =>
@@ -275,10 +275,16 @@ export function responsesToolOutput(
         // Text on Anthropic's form of a document, which a file part has no place for.
         if (block.title || block.context) loses = true;
       } else loses = true;
-      parts.push({ type: 'input_text', text: inlineDataPlaceholder(block) ?? JSON.stringify(block) });
+      parts.push({ type: 'input_text', text: inlineMediaNote(block) ?? JSON.stringify(block) });
     }
   }
   return { output: parts, loses };
+}
+
+/** The note for a block with inline data, which names a document's file; undefined for any other block. */
+function inlineMediaNote(block: JsonObject): string | undefined {
+  const note = inlineDataPlaceholder(block);
+  return note && block.type === 'document' ? responsesDocumentNote(block as unknown as DocumentContent).text : note;
 }
 
 const UNUSABLE_IMAGE_SOURCE_TEXT =

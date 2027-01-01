@@ -87,7 +87,7 @@ A document block in a user message goes as a note, `[Document <filename>: <type>
 
 A document in a tool result follows the same rules, in the call's `output`, except that one with no inline base64, such as a link or a text document, stays there as its block's JSON. Inline audio, video and generated images there go as notes of the same kind (`[Audio: …]`). A result left out because its call isn't in the input sends none of these, and its files count toward no limit.
 
-A result that is a string goes as it is. An array of blocks goes as an array of parts if it holds an image, or a PDF where files are taken, even one that the limits below then leave a note. Any other array goes as a string, since some compatible servers take nothing else: its JSON, with a text block holding the note in place of each media block. (For a cache breakpoint on GPT-5.6 or later, the adapter makes a string into a one-part array.)
+A result that is a string goes as it is. An array of blocks goes as an array of parts if it holds an image, or a PDF where files are taken, even one that stays a note for a reason below. Any other array goes as a string, since some compatible servers take nothing else: its JSON, with a text block holding the note in place of each media block. (For a cache breakpoint on GPT-5.6 or later, the adapter makes a string into a one-part array.)
 
 The round report counts a message you supply as altered when a tool result in it is left out, or has a note, or a PDF with an Anthropic `title` or `context`, which isn't sent. It has no entry for the tool-result messages membrane builds from `provideToolResults`.
 

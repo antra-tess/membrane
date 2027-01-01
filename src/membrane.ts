@@ -1962,7 +1962,11 @@ export class Membrane {
       ?? this.config.maxParticipantsForStop
       ?? 10;
 
-    const files = this.adapter.acceptsInputFiles === true && !filesAsNotes ? this.refusalsOf(request).forBuild() : undefined;
+    const takesFiles = this.adapter.acceptsInputFiles === true;
+    const files = takesFiles && !filesAsNotes ? this.refusalsOf(request).forBuild() : undefined;
+    // For notes only, a limit no PDF is under: unset, `inputFiles` would also change the form of a tool result
+    // with a PDF, and the next turn would change it back.
+    const inputFiles = files ? { ...this.config.media?.documents, ...files.choice } : { maxSizeBytes: 0 };
     let prefixRewritten = false;
     const buildResult = activeFormatter.buildMessages(messages, {
       onNormalize: event => {
@@ -1983,7 +1987,7 @@ export class Membrane {
       maxParticipantsForStop,
       contextPrefix: request.contextPrefix,
       prefillUserMessage: request.prefillUserMessage,
-      ...(files ? { inputFiles: { ...this.config.media?.documents, ...files.choice } } : {}),
+      ...(takesFiles ? { inputFiles } : {}),
       anthropicServerBlocks: this.adapter.replaysAnthropicServerBlocks === true,
       continuesEarlierResponse: continuesEarlierResponse(request.providerParams),
       ...(fidelity ? { fidelity } : {}),

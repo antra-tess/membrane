@@ -16,10 +16,11 @@ const document = (name: string) => ({ type: 'document', filename: `${name}.pdf`,
 const from = (participant: string, ...content: unknown[]) => ({ participant, content }) as NormalizedMessage;
 const user = (...names: string[]) => from('User', text('read'), ...names.map(document));
 
-type Body = { input: Array<{ content?: Array<{ type: string; filename?: string; file_data?: string; text?: string }> }>; stream?: boolean };
+type Part = { type: string; filename?: string; file_data?: string; text?: string };
+type Body = { input: Array<{ content?: Part[]; output?: Part[] | string }>; stream?: boolean };
 
 /** The PDFs in a request: a file by its name, a note by its name in brackets. */
-const pdfsIn = ({ input }: Body) => input.flatMap(({ content }) => (Array.isArray(content) ? content : []).flatMap((part) =>
+const pdfsIn = ({ input }: Body) => input.flatMap(({ content, output }) => [content, output].flatMap((parts) => (Array.isArray(parts) ? parts : [])).flatMap((part) =>
   part.type === 'input_file' ? [part.filename!.replace('.pdf', '')]
     : part.text?.startsWith('[Document') ? [`(${/Document (\w+)\.pdf/.exec(part.text)![1]})`] : []));
 
@@ -166,6 +167,50 @@ describe('a PDF the API refuses', () => {
     ]);
     expect(response.details.timing).toMatchObject({ attempts: 3, rounds: 2 });
     expect(response.usage).toMatchObject({ inputTokens: 10, outputTokens: 2 });
+  });
+});
+
+describe('a PDF in a tool result that the API refuses', () => {
+  const called = (name: string) => [
+    from('Agent', { type: 'tool_use', id: name, name: 'fetch', input: {} }),
+    from('User', { type: 'tool_result', toolUseId: name, content: [text('here'), document(name)] }),
+  ];
+  const outputsIn = ({ input }: Body) => input.flatMap(({ output }) => (output === undefined ? [] : [output]));
+  const note = (name: string) => ({ type: 'input_text', text: `[Document ${name}.pdf: application/pdf, ~0KB, not shown to you]` });
+
+  it.each(entryPoints)('%s: it goes again as a note, and in the same form on later turns, in a tool result or a message', async (_name, run) => {
+    const outputs: unknown[] = [];
+    const sent = serve((body) => { outputs.push(...outputsIn(body)); return undefined; });
+    const membrane = membraneOn();
+    const history = [from('User', text('go')), ...called('bad')];
+    const response = await run(membrane, history);
+    expect(response.content).toMatchObject([{ type: 'text', text: 'ok' }]);
+    await run(membrane, [...history, from('Agent', text('ok')), user('bad')]);
+    expect(sent).toEqual([['bad'], ['(bad)'], ['(bad)', '(bad)']]);
+    expect(outputs.slice(1)).toEqual(Array(2).fill([{ type: 'input_text', text: 'here' }, note('bad')]));
+  });
+
+  it('the files of messages and tool results are blamed together: one that went through comes back', async () => {
+    const sent = serve();
+    const membrane = membraneOn();
+    const first = [from('User', text('go')), ...called('good1'), user('good2')];
+    await membrane.complete(request(first));
+    for (let i = 0; i < 2; i++) await membrane.complete(request([...first, from('Agent', text('ok')), from('User', text('more')), ...called('bad')]));
+    expect(sent).toEqual([['good1', 'good2'], ['good1', 'good2', 'bad'], ['(good1)', '(good2)', '(bad)'], ['good1', 'good2', '(bad)']]);
+  });
+
+  it('a live tool loop goes on with a note', async () => {
+    const call = { type: 'function_call', id: 'fc', call_id: 'c', name: 'look', arguments: '{}' };
+    const sent = serve((body, n) => (n === 1 ? answer(body, [call]) : undefined));
+    const stream = membraneOn().streamYielding(request([user('good')], { tools: [{ name: 'look', description: '', inputSchema: { type: 'object' } }] as any }));
+    let completed = false;
+    for await (const event of stream) {
+      if (event.type === 'tool-calls') stream.provideToolResults([{ toolUseId: 'c', content: [text('here'), document('bad')] as any }]);
+      if (event.type === 'error') throw event.error;
+      if (event.type === 'complete') completed = true;
+    }
+    expect(completed).toBe(true);
+    expect(sent).toEqual([['good'], ['good', 'bad'], ['(good)', '(bad)']]);
   });
 });
 
