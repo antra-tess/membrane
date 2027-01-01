@@ -87,7 +87,7 @@ A document block in a user message goes as a note, `[Document <filename>: <type>
 
 This starts with a document block that reaches the formatter. A host that turns a channel attachment into text first sends only that text.
 
-A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. PDFs are placed from the newest back to the first that doesn't fit, without changing message order, and every older one is a note. Only a PDF too large for any request is passed over. So as the conversation grows, a PDF can go from file to note but not back, and each such change ends the prompt cache's match at that message.
+A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. PDFs are placed from the newest back to the first that doesn't fit, without changing message order, and every older one is a note. Only a PDF too large for any request, or one the API refused (below), is passed over. So as the conversation grows, a PDF can go from file to note but not back, and each such change ends the prompt cache's match at that message.
 
 - **The request cap.** Membrane budgets the formatter's serialized messages in JavaScript string units (`MEMBRANE_MAX_REQUEST_BYTES`, default 28 × 1024²), not the final HTTP body in bytes. If even the notes don't fit, membrane's default size check still rejects the request.
 - **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count, except in a tool output that is left out because its call isn't in the input. Membrane can't determine the size of files referenced by ID or URL.
@@ -96,11 +96,11 @@ A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or
 
 - A PDF that went through before isn't blamed while there is a new one to blame. From the next request on it goes as a file again.
 - If one PDF is left to blame, it stays a note.
-- If several are, the following requests take one of them at a time. The good ones come back as files, and each bad one is refused once more, as a rule, before it stays a note.
+- If several are, later requests try them one at a time, each in a request with no other new PDF. The good ones come back as files, and each bad one is refused once more before it stays a note.
 
-Only after such a refusal does a note become a file again.
+Only after such a refusal does a note become a file again. That includes an older PDF that had no room beside the bad one: a PDF that stays a note takes none.
 
-`Membrane` keeps this in memory, per instance, so after a restart a bad PDF is refused once more. A PDF held back still counts toward the limits above, so that no older note becomes a file in its place. Code that calls `buildMessages` itself can hold PDFs back with `inputFiles.accept`.
+`Membrane` keeps this in memory, per instance, so after a restart a bad PDF is refused once more. Code that calls `buildMessages` itself can hold PDFs back with `inputFiles.refused` and `inputFiles.accept`.
 
 Two things aren't checked:
 

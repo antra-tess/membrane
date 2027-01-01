@@ -101,10 +101,12 @@ export interface BuildOptions {
    * (`ProviderAdapter.acceptsInputFiles`): OpenAIResponsesFormatter then sends
    * a user message's PDF of up to `maxSizeBytes` as one, if the request has
    * room for it. Unset, or for any other document, it sends a note.
-   * `accept` is asked for each PDF there is room for, newest first, with its
-   * bytes; where it returns false the PDF stays a note, and keeps its room.
+   * PDFs are known by the SHA-256 of their bytes, in hex. One in `refused` is
+   * always a note. `accept` is asked for each other PDF there is room for,
+   * newest first; one it returns false for is a note this time, and keeps its
+   * room.
    */
-  inputFiles?: { maxSizeBytes?: number; accept?: (pdf: Uint8Array) => boolean };
+  inputFiles?: { maxSizeBytes?: number; refused?: ReadonlySet<string>; accept?: (digest: string) => boolean };
 
   /** Custom content for the synthetic user message when first message is assistant role.
    *  In prefill formatters: defaults to '<cmd>cat untitled.txt</cmd>' with a CLI simulation

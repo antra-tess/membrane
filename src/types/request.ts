@@ -173,7 +173,8 @@ export interface NormalizedRequest {
    * cache_control. Adapters declaring cacheReceiptBasis: 'wire-request' use
    * their first final onRequest observation instead (Anthropic and Bedrock).
    * Emitted once per complete attempt or logical streaming round, not again
-   * for internal streaming refusal retries. Observability only; never sent
+   * for internal streaming refusal retries, but again for the changed request
+   * that follows when the API refuses a PDF. Observability only; never sent
    * to providers. A wire-request adapter must report onRequest to emit it. */
   onCacheWireReceipt?: (receipt: import('../cache-wire-receipt.js').CacheWireReceipt) => void;
   /**

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { inlineDataPlaceholder } from '../formatters/normalize-tool-pairs.js';
 import type { BuildOptions } from '../formatters/types.js';
 import type { DocumentContent } from '../types/content.js';
@@ -61,13 +62,13 @@ const warnedOf = new Set<string>();
  *
  * It ends at the first PDF there is no room for, and one that `accept` turns
  * down keeps its room. So as a history grows, a PDF goes from file to note and
- * not back, which would break the prompt cache again. Only a PDF too large for
- * any request is passed over.
+ * not back, which would break the prompt cache again. Only a PDF that can never
+ * go is passed over: one too large for any request, or one in `refused`.
  */
 export function attachPdfs(
   items: object[],
   documents: NotedDocument[],
-  { maxSizeBytes = Infinity, accept }: NonNullable<BuildOptions['inputFiles']>,
+  { maxSizeBytes = Infinity, refused, accept }: NonNullable<BuildOptions['inputFiles']>,
 ): NotedDocument[] {
   const pdfs = documents.filter(isPdf);
   if (pdfs.length === 0) return documents;
@@ -82,6 +83,8 @@ export function attachPdfs(
     // Decoded and encoded again, so line breaks or a URL-safe alphabet in the block's data don't reach the API.
     const bytes = Buffer.from(block.source.data, 'base64');
     if (bytes.length > maxSizeBytes) continue;
+    const digest = !full && (refused?.size || accept) ? createHash('sha256').update(bytes).digest('hex') : undefined;
+    if (digest && refused?.has(digest)) continue;
     const name = nameOf(block) || 'document';
     const part = {
       type: 'input_file',
@@ -97,7 +100,7 @@ export function attachPdfs(
     }
     room -= added;
     fileRoom -= bytes.length;
-    if (accept && !accept(bytes)) continue;
+    if (accept && !accept(digest!)) continue;
     content[at] = { ...part, file_data: part.file_data + bytes.toString('base64') };
     attached.add(pdf);
   }

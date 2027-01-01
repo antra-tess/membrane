@@ -1982,7 +1982,7 @@ export class Membrane {
       maxParticipantsForStop,
       contextPrefix: request.contextPrefix,
       prefillUserMessage: request.prefillUserMessage,
-      ...(files ? { inputFiles: { ...this.config.media?.documents, accept: files.accept } } : {}),
+      ...(files ? { inputFiles: { ...this.config.media?.documents, ...files.choice } } : {}),
       anthropicServerBlocks: this.adapter.replaysAnthropicServerBlocks === true,
       continuesEarlierResponse: continuesEarlierResponse(request.providerParams),
       ...(fidelity ? { fidelity } : {}),

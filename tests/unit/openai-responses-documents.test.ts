@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Membrane } from '../../src/membrane.js';
 import { OpenAIResponsesFormatter } from '../../src/formatters/openai-responses.js';
@@ -202,11 +203,21 @@ describe("PDFs and OpenAI's 50 MB of files, with the request byte cap raised", (
   it('a file that `accept` turns down keeps its room, so no older note becomes a file', () => {
     vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(1000 * MB));
     const messages = [30, 30, 1].map((size) => from('User', document(pdf(size * MB))));
-    const asked: number[] = [];
-    const { parts, altered } = build(messages, { inputFiles: { accept: ({ length }) => { asked.push(length / MB); return length === MB; } } });
+    const [large, small] = [30, 1].map((size) => createHash('sha256').update(Buffer.from(pdf(size * MB), 'base64')).digest('hex'));
+    const accept = vi.fn((digest: string) => digest === small);
+    const { parts, altered } = build(messages, { inputFiles: { accept } });
     expect(parts.map((part) => part.type)).toEqual(['input_text', 'input_text', 'input_file']);
-    expect(asked).toEqual([1, 30]);
+    expect(accept.mock.calls).toEqual([[small], [large]]);
     expect(altered.sort()).toEqual([0, 1]);
+  });
+
+  it('a file in `refused` is a note and takes no room', () => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(1000 * MB));
+    const [older, bad] = [pdf(30 * MB), pdf(31 * MB)];
+    const refused = new Set([createHash('sha256').update(Buffer.from(bad, 'base64')).digest('hex')]);
+    const messages = [from('User', document(older)), from('User', document(bad))];
+    expect(build(messages).parts.map((part) => part.type)).toEqual(['input_text', 'input_file']);
+    expect(build(messages, { inputFiles: { refused } }).parts.map((part) => part.type)).toEqual(['input_file', 'input_text']);
   });
 
   it('the inline files of native items count, and go as given', () => {

@@ -104,11 +104,11 @@ describe('a PDF the API refuses', () => {
       expect(sent).toEqual([['a'], ['(a)']]);
     });
 
-    it('a server error on the retry is retried as any other, with the notes', async () => {
-      const sent = serve((_body, call) => (call === 2 ? refusal({ error: { message: 'busy' } }, 500) : undefined));
+    it('a server error before or on the retry is retried as any other', async () => {
+      const sent = serve((_body, call) => (call % 2 === 1 ? refusal({ error: { message: 'busy' } }, 500) : undefined));
       const response = await run(membraneOn(), [user('bad')]);
-      expect(sent).toEqual([['bad'], ['(bad)'], ['(bad)']]);
-      expect(response.details.timing).toMatchObject({ attempts: 3, retryDelaysMs: [1] });
+      expect(sent).toEqual([['bad'], ['bad'], ['(bad)'], ['(bad)']]);
+      expect(response.details.timing).toMatchObject({ attempts: 4, retryDelaysMs: [1, 1] });
     });
   });
 
@@ -138,10 +138,11 @@ describe('a PDF the API refuses', () => {
   });
 
   it.each(['native', 'xml'] as const)('the round report counts the noted messages as altered, in %s tool mode', async (toolMode) => {
-    serve();
+    const sent = serve();
     const membrane = membraneOn();
     const first = await yielded(membrane, request([from('User', text('hi')), user('good'), user('bad')], { toolMode }));
     expect(first.rounds).toMatchObject([{ index: 0, fidelity: 'established', altered: { messages: [1, 2] }, usage: { inputTokens: 5, outputTokens: 1 } }]);
+    expect(sent).toEqual([['good', 'bad'], ['(good)', '(bad)']]);
   });
 
   it('a file refused in a later round of a tool loop is noted there, and the rounds and calls are counted', async () => {
@@ -168,10 +169,10 @@ describe('a PDF the API refuses', () => {
   });
 });
 
-describe('which files stay notes after a refusal', () => {
+describe.each(['complete', 'stream'] as const)('which files stay notes after a refusal, with %s()', (way) => {
   async function turns(histories: string[][], membrane = membraneOn()) {
     const sent = serve();
-    for (const names of histories) await membrane.complete(request(names.map((name) => user(name))));
+    for (const names of histories) await membrane[way](request(names.map((name) => user(name))));
     return sent;
   }
 
@@ -192,6 +193,24 @@ describe('which files stay notes after a refusal', () => {
     ]);
   });
 
+  it('new files go first, and a suspect waits for a request without one', async () => {
+    expect(await turns([['good1', 'bad'], ['good1', 'bad', 'good2'], ['good1', 'bad', 'good2', 'good3'], ['good1', 'bad', 'good2', 'good3'], ['good1', 'bad']])).toEqual([
+      ['good1', 'bad'], ['(good1)', '(bad)'],
+      ['(good1)', '(bad)', 'good2'],
+      ['(good1)', '(bad)', 'good2', 'good3'],
+      ['(good1)', 'bad', 'good2', 'good3'], ['(good1)', '(bad)', '(good2)', '(good3)'],
+      ['good1', '(bad)'],
+    ]);
+  });
+
+  it('files that went through before and are then refused together are tried again one at a time', async () => {
+    const membrane = membraneOn();
+    await turns([['a', 'b']], membrane);
+    const refusesB = serve((_body, call) => (refusesB[call - 1]!.includes('b') ? refusal() : undefined));
+    for (let i = 0; i < 3; i++) await membrane[way](request([user('a'), user('b')]));
+    expect(refusesB).toEqual([['a', 'b'], ['(a)', '(b)'], ['(a)', 'b'], ['(a)', '(b)'], ['a', '(b)']]);
+  });
+
   it('the same file twice in a request is one file', async () => {
     expect(await turns([['bad', 'bad'], ['bad', 'good', 'bad']])).toEqual([['bad', 'bad'], ['(bad)', '(bad)'], ['(bad)', 'good', '(bad)']]);
   });
@@ -208,8 +227,8 @@ describe('which files stay notes after a refusal', () => {
     const membrane = membraneOn();
     await turns([['a']], membrane);
     const sent = serve((_body, call) => (call === 1 ? refusal() : undefined));
-    await membrane.complete(request([user('a')]));
-    await membrane.complete(request([user('a')]));
+    await membrane[way](request([user('a')]));
+    await membrane[way](request([user('a')]));
     expect(sent).toEqual([['a'], ['(a)'], ['(a)']]);
   });
 });
