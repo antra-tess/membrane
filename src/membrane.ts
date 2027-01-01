@@ -119,7 +119,7 @@ import { continuesEarlierResponse } from './providers/responses-input.js';
 import { isEffortOnlyMessage } from './utils/empty-text.js';
 import { getDefaultPricing } from './registry/default-pricing.js';
 import { modelTakesToolOrSystemChanges } from './registry/model-capabilities.js';
-import { FileRefusals } from './utils/file-refusals.js';
+import { FileRefusals, type AttachedFiles } from './utils/file-refusals.js';
 import { FidelityNotes, isRawItemCarrier, requestFingerprint, type MessageOrigin } from './utils/fidelity.js';
 
 /** Anthropic's thinking-binding controls, as a thinking config carries them. */
@@ -460,9 +460,10 @@ export class Membrane {
   private retrySettings: RetrySettings;
   private config: MembraneConfig;
   private formatter: PrefillFormatter;
-  private readonly fileRefusals = new FileRefusals();
+  /** What the API said of each model's files, by the model asked for. */
+  private readonly fileRefusals = new Map<string, FileRefusals>();
   /** The files a formatter attached to a provider request, by that request. */
-  private readonly attachedFiles = new WeakMap<object, ReadonlySet<string>>();
+  private readonly attachedFiles = new WeakMap<object, AttachedFiles>();
 
   constructor(
     adapter: ProviderAdapter,
@@ -526,12 +527,12 @@ export class Membrane {
 
     const activeFormatter = this.resolveActiveFormatter(options.formatter);
     // Set once the API refuses one of the request's files: every later build sends notes.
-    let refusedFiles: ReadonlySet<string> | undefined;
+    let refusedFiles: AttachedFiles | undefined;
 
     while (true) {
       attempts++;
       tries++;
-      let files: ReadonlySet<string> | undefined;
+      let files: AttachedFiles | undefined;
 
       try {
         const { providerRequest, prefillResult, toolMode } = this.transformRequest(
@@ -586,8 +587,8 @@ export class Membrane {
         } finally {
           progress.cleanup();
         }
-        if (files) this.fileRefusals.wentThrough(files);
-        if (refusedFiles) this.fileRefusals.wereRefused(refusedFiles);
+        files?.wentThrough();
+        refusedFiles?.wereRefused();
         const providerResponse: ProviderResponse = {
           ...rawProviderResponse,
           providerStopReason: this.providerReasonFor(rawProviderResponse),
@@ -1961,7 +1962,7 @@ export class Membrane {
       ?? this.config.maxParticipantsForStop
       ?? 10;
 
-    const files = this.adapter.acceptsInputFiles === true && !filesAsNotes ? this.fileRefusals.forBuild() : undefined;
+    const files = this.adapter.acceptsInputFiles === true && !filesAsNotes ? this.refusalsOf(request).forBuild() : undefined;
     let prefixRewritten = false;
     const buildResult = activeFormatter.buildMessages(messages, {
       onNormalize: event => {
@@ -2249,7 +2250,7 @@ export class Membrane {
             rebuildWithNotes: undefined,
             ...(onRetrying ? { refusalRetries: maxAttempts - retried } : {}),
           });
-          this.fileRefusals.wereRefused(files);
+          files.wereRefused();
           discardedUsage = this.mergeDiscardedAttempts(discardedUsage, result.discardedUsage);
           return {
             ...result,
@@ -2270,7 +2271,7 @@ export class Membrane {
         await this.sleep(delayMs, adapterOptions.signal);
         continue;
       }
-      if (files) this.fileRefusals.wentThrough(files);
+      files?.wentThrough();
       const afterLocalStops = localStops ? localStops.finish(attemptResult!) : attemptResult!;
       const result: ProviderResponse = {
         ...afterLocalStops,
@@ -2845,8 +2846,16 @@ export class Membrane {
     return calculateCost(usage, pricing);
   }
 
+  /** What is known of the files sent to the request's model, which `providerParams` can set too. */
+  private refusalsOf({ config, providerParams }: NormalizedRequest): FileRefusals {
+    const model = String(providerParams?.model ?? config.model);
+    let refusals = this.fileRefusals.get(model);
+    if (!refusals) this.fileRefusals.set(model, refusals = new FileRefusals());
+    return refusals;
+  }
+
   /** Whether the API refused a request for one of the files the formatter attached to it. */
-  private refusesFile(errorInfo: ErrorInfo, files: ReadonlySet<string>): boolean {
+  private refusesFile(errorInfo: ErrorInfo, files: AttachedFiles): boolean {
     if (errorInfo.providerErrorCode !== 'invalid_file') return false;
     this.warnLogger().warn(
       `[membrane] the API refused a request for a file it can't read; sending it once more with its ${files.size} PDF(s) as notes`

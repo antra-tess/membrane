@@ -96,15 +96,15 @@ A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or
 
 - A PDF that went through before isn't blamed while there is a new one to blame. From the next request on it goes as a file again.
 - If one PDF is left to blame, it stays a note.
-- If several are, later requests try them one at a time, each in a request with no other new PDF. The good ones come back as files, and each bad one is refused once more before it stays a note.
+- If several are, later requests try them one at a time, and none beside a newer PDF that hasn't gone through yet. An older one that was never sent can go with them; if that request is refused, it is tried again later too. The good ones come back as files, and each bad one is refused at least once more before it stays a note.
 
 Only after such a refusal does a note become a file again. That includes an older PDF that had no room beside the bad one: a PDF that stays a note takes none.
 
-`Membrane` keeps this in memory, per instance, so after a restart a bad PDF is refused once more. Code that calls `buildMessages` itself can hold PDFs back with `inputFiles.refused` and `inputFiles.accept`.
+`Membrane` keeps this in memory, per instance and per model, so a PDF one model refuses still goes to another, and after a restart a bad PDF is refused again. The model is the one the request names, in its config or in `providerParams`, before any `beforeRequest` hook. Code that calls `buildMessages` itself can hold PDFs back with `inputFiles.refused` and `inputFiles.accept`.
 
 Two things aren't checked:
 
-- **Context size.** PDFs in the history go with every request and use input tokens. A byte limit can exclude large files but can't guarantee that even a small PDF fits the model's window. Membrane also sends no `detail` with a file: by OpenAI's file-inputs guide the default, `auto`, means `high` on GPT-5.6 and later, and `detail: 'low'`, which a `beforeRequest` hook can set on the `input_file` parts, costs fewer tokens.
+- **Context size.** PDFs in the history go with every request and use input tokens. A byte limit can exclude large files but can't guarantee that even a small PDF fits the model's window. A request that is too long fails with a `context_length` error and isn't sent again with notes: the text may be what has to shrink, and a host that compacts its history needs the error to do so. Membrane also sends no `detail` with a file: by OpenAI's file-inputs guide the default, `auto`, means `high` on GPT-5.6 and later, and `detail: 'low'`, which a `beforeRequest` hook can set on the `input_file` parts, costs fewer tokens.
 - **Whether the model takes images.** OpenAI's guide says reading a PDF needs a model with image input. On another model, every request with a PDF may fail.
 
 ## Prefill compatibility

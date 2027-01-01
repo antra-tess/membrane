@@ -215,6 +215,44 @@ describe.each(['complete', 'stream'] as const)('which files stay notes after a r
     expect(await turns([['bad', 'bad'], ['bad', 'good', 'bad']])).toEqual([['bad', 'bad'], ['(bad)', '(bad)'], ['(bad)', 'good', '(bad)']]);
   });
 
+  it('what one model refuses still goes to another, and a good file beside it is not blamed', async () => {
+    const sent: string[] = [];
+    // Model x takes every file; y can't read "b".
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Body & { model: string };
+      sent.push(`${body.model}: ${pdfsIn(body).join(' ')}`);
+      return body.model === 'y' && pdfsIn(body).includes('b') ? refusal() : answer(body);
+    }));
+    const membrane = membraneOn();
+    const ask = (model: string, ...names: string[]) => membrane[way](request(names.map((name) => user(name)), { config: { model, maxTokens: 64 } }));
+    await ask('y', 'a');
+    await ask('x', 'b');
+    await ask('y', 'a', 'b');
+    await ask('x', 'a', 'b');
+    await ask('y', 'a', 'b');
+    expect(sent).toEqual(['y: a', 'x: b', 'y: a b', 'y: (a) (b)', 'x: a b', 'y: a (b)']);
+  });
+
+  it('the model is the one `providerParams` sets, where it sets one', async () => {
+    const membrane = membraneOn();
+    const sent = serve((body) => ((body as { model?: string }).model === 'y' ? undefined : answer(body)));
+    await membrane[way](request([user('bad')], { providerParams: { model: 'y' } }));
+    await membrane[way](request([user('bad')]));
+    await membrane[way](request([user('bad')], { providerParams: { model: 'y' } }));
+    expect(sent).toEqual([['bad'], ['(bad)'], ['bad'], ['(bad)']]);
+  });
+
+  it('a suspect can go beside an older file that was never sent, and both are settled later', async () => {
+    const history = ['old', 'good', 'bad'];
+    expect(await turns([['good', 'bad'], history, history, history, history])).toEqual([
+      ['good', 'bad'], ['(good)', '(bad)'],
+      ['old', '(good)', 'bad'], ['(old)', '(good)', '(bad)'],
+      ['(old)', '(good)', 'bad'], ['(old)', '(good)', '(bad)'],
+      ['(old)', 'good', '(bad)'],
+      ['old', 'good', '(bad)'],
+    ]);
+  });
+
   it('nothing is held against a file when the request is refused without it too', async () => {
     const membrane = membraneOn();
     serve(() => refusal());
