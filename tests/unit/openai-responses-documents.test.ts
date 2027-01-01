@@ -262,7 +262,8 @@ describe('PDFs beside a tool output left out because its call isn\'t in the inpu
 
 describe('a document in a user message, sent by Membrane', () => {
   const api = (config: OpenAIResponsesAPIAdapterConfig = {}) => new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test', ...config });
-  const subscription = (baseURL?: string) => new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'test' }), baseURL });
+  const subscription = (baseURL?: string, acceptsInputFiles?: boolean) =>
+    new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'test' }), baseURL, acceptsInputFiles });
 
   async function send(adapter: ProviderAdapter, messages: NormalizedMessage[], config: MembraneConfig = {}) {
     let body: any;
@@ -293,7 +294,12 @@ describe('a document in a user message, sent by Membrane', () => {
     ['another endpoint', () => api({ baseURL: 'http://localhost:11434/v1' }), false],
     ["a host that only starts like OpenAI's", () => api({ baseURL: 'https://api.openai.com.example.net/v1' }), false],
     ['another endpoint, turned on', () => api({ baseURL: 'http://localhost:11434/v1', acceptsInputFiles: true }), true],
-    ['a ChatGPT subscription', () => subscription(), false],
+    ['a ChatGPT subscription', () => subscription(), true],
+    ['a ChatGPT subscription, its endpoint given', () => subscription('https://chatgpt.com/backend-api/codex/'), true],
+    ['a ChatGPT subscription, turned off', () => subscription(undefined, false), false],
+    ['a ChatGPT subscription on another path', () => subscription('https://chatgpt.com/backend-api/other'), false],
+    ["a ChatGPT subscription on a host that only ends like ChatGPT's", () => subscription('https://notchatgpt.com/backend-api/codex'), false],
+    ["the subscription's endpoint in API mode", () => api({ baseURL: 'https://chatgpt.com/backend-api/codex' }), false],
     ["a ChatGPT subscription on OpenAI's host", () => subscription('https://api.openai.com/v1'), false],
   ])('%s: the PDF goes as a file or a note, and the round report says which', async (_name, adapter, sent) => {
     const { input, round } = await send(adapter(), [from('User', text('hi')), from('User', text('read'), document())]);
@@ -316,7 +322,7 @@ describe('a document in a user message, sent by Membrane', () => {
 
   it("a caller's native input_file goes as given beside a noted document", async () => {
     const native = { type: 'message', role: 'user', content: [file(pdf(), 'native.pdf')] };
-    const { input, round } = await send(subscription(), [
+    const { input, round } = await send(subscription(undefined, false), [
       from('User', { ...text(''), rawItem: native }),
       { ...from('User', text('')), metadata: { openaiResponsesItems: [native] } },
       from('User', document()),

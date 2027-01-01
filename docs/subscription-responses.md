@@ -55,9 +55,10 @@ guard. Decorators must forward `requiresNativeResponsesInput`,
 terminal-event validation, nested SSE error classification, and multiline SSE
 parsing. Nonempty terminal output takes precedence over accumulated stream items.
 
-It isn't known whether this endpoint takes `input_file` parts, so in
-subscription mode `OpenAIResponsesFormatter` sends a PDF in a user message as a
-note unless the adapter's config sets `acceptsInputFiles: true`.
+The default endpoint takes `input_file` parts, so `OpenAIResponsesFormatter`
+sends a PDF in a user message as a file there, as it does on OpenAI's own API.
+With another `baseURL` it sends a note unless the adapter's config sets
+`acceptsInputFiles: true`.
 
 Both modes declare cache-inclusive provider usage. Direct adapter callers see
 OpenAI's inclusive `inputTokens`; Membrane converts that to disjoint fresh and

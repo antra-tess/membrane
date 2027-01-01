@@ -47,7 +47,7 @@ function serve(respond: (body: Body, call: number) => Response | Promise<Respons
 }
 
 const api = () => new OpenAIResponsesAPIAdapter({ apiKey: 'sk-test' });
-const subscription = () => new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'test' }), acceptsInputFiles: true });
+const subscription = () => new OpenAIResponsesAPIAdapter({ mode: 'subscription', credentials: async () => ({ token: 'test' }) });
 const membraneOn = (adapter = api(), config: MembraneConfig = {}) =>
   new Membrane(adapter, { formatter: new OpenAIResponsesFormatter(), assistantParticipant: 'Agent', retry: { retryDelayMs: 1 }, ...config });
 const request = (messages: NormalizedMessage[], extra: Partial<NormalizedRequest> = {}): NormalizedRequest =>
