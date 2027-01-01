@@ -119,6 +119,7 @@ import { continuesEarlierResponse } from './providers/responses-input.js';
 import { isEffortOnlyMessage } from './utils/empty-text.js';
 import { getDefaultPricing } from './registry/default-pricing.js';
 import { modelTakesToolOrSystemChanges } from './registry/model-capabilities.js';
+import { FileRefusals, type AttachedFiles } from './utils/file-refusals.js';
 import { FidelityNotes, isRawItemCarrier, requestFingerprint, type MessageOrigin } from './utils/fidelity.js';
 
 /** Anthropic's thinking-binding controls, as a thinking config carries them. */
@@ -459,6 +460,10 @@ export class Membrane {
   private retrySettings: RetrySettings;
   private config: MembraneConfig;
   private formatter: PrefillFormatter;
+  /** What the API said of each model's files, by the model asked for. */
+  private readonly fileRefusals = new Map<string, FileRefusals>();
+  /** The files a formatter attached to a provider request, by that request. */
+  private readonly attachedFiles = new WeakMap<object, AttachedFiles>();
 
   constructor(
     adapter: ProviderAdapter,
@@ -521,13 +526,19 @@ export class Membrane {
     const retryDelaysMs: number[] = [];
 
     const activeFormatter = this.resolveActiveFormatter(options.formatter);
+    // Set once the API refuses one of the request's files: every later build sends notes.
+    let refusedFiles: AttachedFiles | undefined;
 
     while (true) {
       attempts++;
       tries++;
+      let files: AttachedFiles | undefined;
 
       try {
-        const { providerRequest, prefillResult, toolMode } = this.transformRequest(request, activeFormatter);
+        const { providerRequest, prefillResult, toolMode } = this.transformRequest(
+          request, activeFormatter, undefined, undefined, undefined, refusedFiles !== undefined,
+        );
+        files = this.attachedFiles.get(providerRequest);
         const xmlToolProtocol = toolMode === 'xml' && activeFormatter.supportsXmlTools;
 
         const finalRequest = (await this.applyBeforeRequestHook(request, providerRequest)) as typeof providerRequest;
@@ -576,6 +587,8 @@ export class Membrane {
         } finally {
           progress.cleanup();
         }
+        files?.wentThrough();
+        refusedFiles?.wereRefused();
         const providerResponse: ProviderResponse = {
           ...rawProviderResponse,
           providerStopReason: this.providerReasonFor(rawProviderResponse),
@@ -643,6 +656,12 @@ export class Membrane {
         if (isBuildRefusal(error)) throw error;
         const classifiedError = this.attachRawRequest(error, rawRequest);
         const errorInfo = classifyError(classifiedError);
+
+        if (files && this.refusesFile(errorInfo, files)) {
+          refusedFiles = files;
+          tries = 0;
+          continue;
+        }
 
         const plan = this.retryPlan(errorInfo, tries, isDeadlineExpiry(classifiedError), options.retry);
 
@@ -979,6 +998,10 @@ export class Membrane {
             formatterName: formatter.name,
             requiresAssistantPrefill: true,
             wrapThinkingTags: xmlToolProtocol,
+            rebuildWithNotes: () => {
+              ({ providerRequest, prefillResult } = this.transformRequest(request, formatter, 'xml', undefined, undefined, true));
+              return providerRequest;
+            },
             onWireCacheMarkers: (count) => { prefillResult.cacheMarkersApplied = count; },
             onRequest: (req) => {
               rawRequest = req;
@@ -1407,6 +1430,7 @@ export class Membrane {
             formatterName: activeFormatter.name,
             requiresAssistantPrefill: false,
             promptMessages: messages,
+            rebuildWithNotes: () => this.buildNativeToolRequest(request, messages, toolDepth > 0, activeFormatter, undefined, true),
             onRequest: (req) => {
               rawRequest = req;
               onRequest?.(req);
@@ -1601,8 +1625,9 @@ export class Membrane {
     toolLoopRebuild = false,
     activeFormatter: PrefillFormatter = this.formatter,
     fidelity?: FidelityNotes,
+    filesAsNotes = false,
   ): any {
-    const { providerRequest, prefixRewritten } = this.transformRequest(request, activeFormatter, 'native', messages, fidelity);
+    const { providerRequest, prefixRewritten } = this.transformRequest(request, activeFormatter, 'native', messages, fidelity, filesAsNotes);
     if (activeFormatter.name === 'openai-responses') return providerRequest;
 
     const mergedMessages = providerRequest.messages;
@@ -1910,6 +1935,7 @@ export class Membrane {
     toolMode: 'xml' | 'native' = this.resolveToolMode(request, activeFormatter),
     nativeLoopMessages?: NormalizedRequest['messages'],
     fidelity?: FidelityNotes,
+    filesAsNotes = false,
   ): {
     providerRequest: any;
     prefillResult: BuildResult;
@@ -1936,6 +1962,11 @@ export class Membrane {
       ?? this.config.maxParticipantsForStop
       ?? 10;
 
+    const takesFiles = this.adapter.acceptsInputFiles === true;
+    const files = takesFiles && !filesAsNotes ? this.refusalsOf(request).forBuild() : undefined;
+    // For notes only, a limit no PDF is under: unset, `inputFiles` would also change the form of a tool result
+    // with a PDF, and the next turn would change it back.
+    const inputFiles = files ? { ...this.config.media?.documents, ...files.choice } : { maxSizeBytes: 0 };
     let prefixRewritten = false;
     const buildResult = activeFormatter.buildMessages(messages, {
       onNormalize: event => {
@@ -1956,6 +1987,7 @@ export class Membrane {
       maxParticipantsForStop,
       contextPrefix: request.contextPrefix,
       prefillUserMessage: request.prefillUserMessage,
+      ...(takesFiles ? { inputFiles } : {}),
       anthropicServerBlocks: this.adapter.replaysAnthropicServerBlocks === true,
       continuesEarlierResponse: continuesEarlierResponse(request.providerParams),
       ...(fidelity ? { fidelity } : {}),
@@ -1982,6 +2014,7 @@ export class Membrane {
         ? request.providerParams
         : { ...request.providerParams, normalizedMessages: messages },
     };
+    if (files && files.attached.size > 0) this.attachedFiles.set(providerRequest, files.attached);
 
     // Some models refuse a thinking config on a request that ends in an
     // assistant prefill.
@@ -2095,6 +2128,8 @@ export class Membrane {
       retry?: boolean;
       onWireCacheMarkers?: (markerCount: number) => void;
       fidelity?: FidelityNotes;
+      /** Builds `request` again with its files as notes, for when the API refuses one. */
+      rebuildWithNotes?: () => any;
     }
   ): Promise<
     import('./types/provider.js').ProviderResponse & {
@@ -2105,7 +2140,7 @@ export class Membrane {
   > {
     // TypeScript checks excess properties only on object literals, so nothing
     // else keeps `normalizedRequest` out of the adapter's options.
-    const { normalizedRequest, formatterName, requiresAssistantPrefill, refusalRetries, onRetrying, retry, onWireCacheMarkers, progressTimeoutMs, progressBounds, fidelity, ...adapterOptions } = options;
+    const { normalizedRequest, formatterName, requiresAssistantPrefill, refusalRetries, onRetrying, retry, onWireCacheMarkers, progressTimeoutMs, progressBounds, fidelity, rebuildWithNotes, ...adapterOptions } = options;
     const hooked = fidelity !== undefined && this.config.hooks?.beforeRequest !== undefined;
     const beforeHook = hooked ? requestFingerprint(request) : undefined;
     const normalizedBefore = hooked ? requestFingerprint(normalizedRequest) : undefined;
@@ -2164,6 +2199,7 @@ export class Membrane {
       },
     };
 
+    const files = this.attachedFiles.get(request);
     const maxAttempts = onRetrying ? refusalBudget(refusalRetries) : 0;
     let retried = 0;
     let discardedUsage: DiscardedAttemptsUsage | undefined;
@@ -2212,6 +2248,21 @@ export class Membrane {
         if (delivered) throw typed;
         if (adapterOptions.signal?.aborted) throw typed;
         const errorInfo = classifyError(typed);
+        if (files && rebuildWithNotes && this.refusesFile(errorInfo, files)) {
+          const result = await this.streamOnce(rebuildWithNotes(), callbacks, {
+            ...options,
+            rebuildWithNotes: undefined,
+            ...(onRetrying ? { refusalRetries: maxAttempts - retried } : {}),
+          });
+          files.wereRefused();
+          discardedUsage = this.mergeDiscardedAttempts(discardedUsage, result.discardedUsage);
+          return {
+            ...result,
+            providerCalls: providerCalls + result.providerCalls,
+            retryDelaysMs: [...retryDelaysMs, ...result.retryDelaysMs],
+            ...(discardedUsage ? { discardedUsage } : {}),
+          };
+        }
         const plan = this.retryPlan(errorInfo, tries, isDeadlineExpiry(typed), retry);
         if (!plan.retry) throw typed;
         const hooks = this.config.hooks;
@@ -2224,6 +2275,7 @@ export class Membrane {
         await this.sleep(delayMs, adapterOptions.signal);
         continue;
       }
+      files?.wentThrough();
       const afterLocalStops = localStops ? localStops.finish(attemptResult!) : attemptResult!;
       const result: ProviderResponse = {
         ...afterLocalStops,
@@ -2798,6 +2850,23 @@ export class Membrane {
     return calculateCost(usage, pricing);
   }
 
+  /** What is known of the files sent to the request's model, which `providerParams` can set too. */
+  private refusalsOf({ config, providerParams }: NormalizedRequest): FileRefusals {
+    const model = String(providerParams?.model ?? config.model);
+    let refusals = this.fileRefusals.get(model);
+    if (!refusals) this.fileRefusals.set(model, refusals = new FileRefusals());
+    return refusals;
+  }
+
+  /** Whether the API refused a request for one of the files the formatter attached to it. */
+  private refusesFile(errorInfo: ErrorInfo, files: AttachedFiles): boolean {
+    if (errorInfo.providerErrorCode !== 'invalid_file') return false;
+    this.warnLogger().warn(
+      `[membrane] the API refused a request for a file it can't read; sending it once more with its ${files.size} PDF(s) as notes`
+    );
+    return true;
+  }
+
   private retryPlan(
     errorInfo: ErrorInfo,
     attempt: number,
@@ -3118,6 +3187,11 @@ export class Membrane {
             formatterName: formatter.name,
             requiresAssistantPrefill: true,
             wrapThinkingTags: xmlToolProtocol,
+            rebuildWithNotes: () => {
+              ({ providerRequest, prefillResult } = this.transformRequest(request, formatter, 'xml', undefined, buildFidelity, true));
+              for (const index of buildFidelity.altered) roundFidelity.alter(index);
+              return providerRequest;
+            },
             onWireCacheMarkers: (count) => { prefillResult.cacheMarkersApplied = count; },
             onRequest: (req: unknown) => { rawRequest = req; },
             ...(emitUsage ? { fidelity: roundFidelity } : {}),
@@ -3620,6 +3694,7 @@ export class Membrane {
             formatterName: activeFormatter.name,
             requiresAssistantPrefill: false,
             promptMessages: messages,
+            rebuildWithNotes: () => this.buildNativeToolRequest(request, messages, toolDepth > 0, activeFormatter, roundFidelity, true),
             onRequest: (req: unknown) => { rawRequest = req; },
             onWireCacheMarkers: (markerCount: number) => {
               markersInLastRequest = markerCount;

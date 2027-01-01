@@ -1,0 +1,1 @@
+- **`OpenAIResponsesFormatter` no longer silently leaves a user message's document out of the request.** One that doesn't go as a file goes as a note, `[Document <filename>: <type>, ~<n>KB, not shown to you]`, and still counts as an alteration in the round report.

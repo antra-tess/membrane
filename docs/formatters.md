@@ -83,6 +83,36 @@ A prompt string may seed a parser through `assistantPrefill` without being an as
 
 The Responses formatter owns its provider-native input-item representation, including opaque reasoning and item identity. Membrane keeps its configured formatter authoritative when the Responses adapter requires that representation. It supports native tools, not XML tool definitions.
 
+A document block in a user message goes as a note, `[Document <filename>: <type>, ~<n>KB, not shown to you]`, and the round report counts its message as altered. A base64 PDF goes as an `input_file` part instead where the adapter declares `acceptsInputFiles`. The formatter appends `.pdf` to its filename if missing and uses `document.pdf` for a blank or absent one. `OpenAIResponsesAPIAdapter` declares `acceptsInputFiles` in API mode on OpenAI's own hosts and in subscription mode on its default endpoint; set it in the adapter's config to `true` for another endpoint that takes files, in messages and in tool outputs, or to `false` to send notes only, for documents already in the history too. Code that calls `buildMessages` itself opts in with `inputFiles: {}`. Neither this setting nor the limits below change native items: their `input_file` parts go as given.
+
+A document in a tool result follows the same rules, in the call's `output`, except that one with no inline base64, such as a link or a text document, stays there as its block's JSON. Inline audio, video and generated images there go as notes of the same kind (`[Audio: …]`). A result left out because its call isn't in the input sends none of these, and its files count toward no limit.
+
+A result that is a string goes as it is. An array of blocks goes as an array of parts if it holds an image, or a PDF where files are taken, even one that stays a note for a reason below. Any other array goes as a string, since some compatible servers take nothing else: its JSON, with a text block holding the note in place of each media block. (For a cache breakpoint on GPT-5.6 or later, the adapter makes a string into a one-part array.)
+
+The round report counts a message you supply as altered when a tool result in it is left out, or has a note, or a PDF with an Anthropic `title` or `context`, which isn't sent. It has no entry for the tool-result messages membrane builds from `provideToolResults`.
+
+This starts with a document block that reaches the formatter. A host that turns a channel attachment into text first sends only that text.
+
+A PDF stays a note if it is over `media.documents.maxSizeBytes` (no default), or if it doesn't fit one of the two limits below. PDFs are placed from the newest back to the first that doesn't fit, without changing message order, and every older one is a note. Only a PDF too large for any request, or one the API refused (below), is passed over. So as the conversation grows, a PDF can go from file to note but not back, and each such change ends the prompt cache's match at that message.
+
+- **The request cap.** Membrane budgets the formatter's serialized messages in JavaScript string units (`MEMBRANE_MAX_REQUEST_BYTES`, default 28 × 1024²), not the final HTTP body in bytes. If even the notes don't fit, membrane's default size check still rejects the request.
+- **OpenAI's file limits**, whatever the request cap or the endpoint: each file under 50 MB and all of a request's files at most 50 MB together. Membrane counts decoded bytes, 1,000,000 to the MB; OpenAI's guide doesn't say which it counts. Files inline in native items count, except in a left-out tool output. Membrane can't determine the size of files referenced by ID or URL.
+
+**A PDF the API can't read.** Membrane checks only the `%PDF-` prefix. Where the API refuses a request with the code `invalid_file`, and the formatter attached PDFs to it, membrane sends it once more with all of them as notes. This happens on every entry point, with `retry: false` too, but not once a stream has sent something. The error doesn't name the file, so if the retry goes through, membrane works out which PDF to hold back:
+
+- A PDF that went through before isn't blamed while there is a new one to blame. From the next request on it goes as a file again.
+- If one PDF is left to blame, it stays a note.
+- If several are, later requests try them one at a time, and none beside a newer PDF that hasn't gone through yet. An older one that was never sent can go with them; if that request is refused, it is tried again later too. The good ones come back as files, and each bad one is refused at least once more before it stays a note.
+
+Only after such a refusal does a note become a file again. That includes an older PDF that had no room beside the bad one: a PDF that stays a note takes none.
+
+`Membrane` keeps this in memory, per instance and per model, so a PDF one model refuses still goes to another, and after a restart a bad PDF is refused again. The model is the one the request names, in its config or in `providerParams`, before any `beforeRequest` hook. Code that calls `buildMessages` itself can hold PDFs back with `inputFiles.refused` and `inputFiles.accept`.
+
+Two things aren't checked:
+
+- **Context size.** PDFs in the history go with every request and use input tokens. A byte limit can exclude large files but can't guarantee that even a small PDF fits the model's window. A request that is too long fails with a `context_length` error and isn't sent again with notes: the text may be what has to shrink, and a host that compacts its history needs the error to do so. Membrane also sends no `detail` with a file: by OpenAI's file-inputs guide the default, `auto`, means `high` on GPT-5.6 and later, and `detail: 'low'`, which a `beforeRequest` hook can set on the `input_file` parts, costs fewer tokens.
+- **Whether the model takes images.** OpenAI's guide says reading a PDF needs a model with image input. On another model, every request with a PDF may fail.
+
 ## Prefill compatibility
 
 Some Anthropic models reject a Messages request whose final role is assistant. The original contribution measured this on 2026-08-25 for Sonnet 4.6, Opus 4.6/4.7/4.8, Sonnet 5, and Fable 5. The maintainer re-measured the table on 2026-09-14 and confirmed Opus 5 and Fable 5.1 as well. On 2026-10-19 Haiku 5.5 refused it too, with no thinking config and with an adaptive or an enabled one, and Sonnet 5.5 refused it with none. Haiku 4.5 and Sonnet 4.5 accepted prefill; Haiku 4.5 also accepted prefill with thinking enabled. Mythos entries in the table remain labelled family inferences rather than new measurements. These live observations belong to the original contribution, the maintainer review and the 2026-10-19 measurement; the correction's tests use mocked transports.

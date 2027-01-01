@@ -1,4 +1,8 @@
 import type { ProviderRequest } from '../types/index.js';
+import type { DocumentContent, TextContent } from '../types/content.js';
+import { inlineDataPlaceholder } from '../formatters/normalize-tool-pairs.js';
+import { isPdf, responsesDocumentNote, type NotedDocument } from '../utils/document-media.js';
+import { isRawItemCarrier } from '../utils/fidelity.js';
 import { imageForRequest, urlImageForRequest } from '../utils/image-media.js';
 import { carriesAnthropicServerBlock } from '../utils/anthropic-server-blocks.js';
 import type { OpenAIResponsesInputItem } from './openai-responses-api.js';
@@ -214,15 +218,33 @@ function reasoningInputItem(block: JsonObject): unknown {
 
 /**
  * Responses accepts a `function_call_output`'s `output` as a string or as an
- * array of input_text / input_image parts. A stringified image reaches the
- * model as base64 text: no vision, and about a token per two characters.
+ * array of input_text / input_image / input_file parts. Stringified media
+ * reaches the model as base64 text: no vision, and about a token per two
+ * characters. So an image goes as its part, and a document, audio or video
+ * block with inline data as a note.
+ *
+ * The array is only for an image or a PDF that may go as a file. Other content
+ * keeps its string form, since some compatible servers take only a string.
+ *
+ * `onPdf` is for a caller that puts a PDF in place of its note (`attachPdfs`)
+ * and reports the ones that stay notes. Without it a PDF is noted as any
+ * document is, and `loses` covers it.
  */
-export function responsesToolOutput(content: unknown): { output: unknown; loses: boolean } {
+export function responsesToolOutput(
+  content: unknown,
+  onPdf?: (document: Omit<NotedDocument, 'index'>) => void,
+): { output: unknown; loses: boolean } {
   if (typeof content === 'string') return { output: content, loses: false };
   if (!Array.isArray(content)) return { output: JSON.stringify(content ?? null), loses: false };
-  if (!content.some((block) => isObject(block) && (block.type === 'image' || block.type === 'input_image'))) {
+  const mayGoAsFile = (block: JsonObject) =>
+    onPdf !== undefined && block.type === 'document' && isPdf(block as unknown as DocumentContent);
+  if (!content.some((block) => isObject(block) &&
+    (block.type === 'image' || block.type === 'input_image' || mayGoAsFile(block)))) {
     return {
-      output: JSON.stringify(content),
+      output: JSON.stringify(content.map((block) => {
+        const note = isObject(block) ? inlineMediaNote(block) : undefined;
+        return note === undefined ? block : { type: 'text', text: note };
+      })),
       loses: content.some((block) =>
         typeof block !== 'string' && !(isObject(block) && (block.type === 'text' || block.type === 'input_text'))),
     };
@@ -235,6 +257,7 @@ export function responsesToolOutput(content: unknown): { output: unknown; loses:
     } else if (!isObject(block)) {
       loses = true;
     } else if (block.type === 'text') {
+      if (isRawItemCarrier(block as unknown as TextContent)) loses = true;
       parts.push({ type: 'input_text', text: asString(block.text) });
     } else if (block.type === 'image') {
       const part = responsesImagePart(block);
@@ -247,11 +270,21 @@ export function responsesToolOutput(content: unknown): { output: unknown; loses:
       if (part !== block) loses = true;
       parts.push(part);
     } else {
-      loses = true;
-      parts.push({ type: 'input_text', text: JSON.stringify(block) });
+      if (mayGoAsFile(block)) {
+        onPdf!({ block: block as unknown as DocumentContent, content: parts, at: parts.length });
+        // Text on Anthropic's form of a document, which a file part has no place for.
+        if (block.title || block.context) loses = true;
+      } else loses = true;
+      parts.push({ type: 'input_text', text: inlineMediaNote(block) ?? JSON.stringify(block) });
     }
   }
   return { output: parts, loses };
+}
+
+/** The note for a block with inline data, which names a document's file; undefined for any other block. */
+function inlineMediaNote(block: JsonObject): string | undefined {
+  const note = inlineDataPlaceholder(block);
+  return note && block.type === 'document' ? responsesDocumentNote(block as unknown as DocumentContent).text : note;
 }
 
 const UNUSABLE_IMAGE_SOURCE_TEXT =
