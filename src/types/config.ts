@@ -162,8 +162,9 @@ export interface MembraneHooks {
   /**
    * Called before each retry the `retry` config schedules: return 'retry' to
    * let it, or 'abort' to end the call with that error. Not called for an
-   * error membrane won't retry, or when the call passes `retry: false`. The
-   * retry's wait, a stated wait on `error.retryAfterMs` included, is decided
+   * error membrane won't retry, or when the call passes `retry: false`. Nor
+   * is it called before a request the API refused for a PDF goes again with a
+   * note, which `retry: false` doesn't turn off. The retry's wait, a stated wait on `error.retryAfterMs` included, is decided
    * before it's asked, so a change it makes to `error` doesn't change the
    * wait.
    * `attempt` counts membrane's attempts at the failing request since its
@@ -184,7 +185,8 @@ export interface MembraneHooks {
    * build, once per event of every build: each tool-loop round rebuilds, and
    * so does each attempt of `complete()`, so a repair the history keeps
    * needing is reported each time. A streaming path's retry sends the round's
-   * request as built, with no new build. A hook that throws fails the build,
+   * request as built, with no new build, except the one after the API refuses
+   * a PDF, which goes with notes instead. A hook that throws fails the build,
    * before anything is sent. A promise it returns isn't awaited, so its
    * rejection is the caller's to handle. Only NativeFormatter's builds
    * normalize, AnthropicXmlFormatter's native mode included. The Responses

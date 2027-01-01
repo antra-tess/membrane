@@ -59,14 +59,15 @@ const warnedOf = new Set<string>();
  * never serialized here: a history's PDFs together can be longer than a string
  * may be.
  *
- * It ends at the first PDF there is no room for. So as a history grows, a PDF
- * goes from file to note and not back, which would break the prompt cache
- * again. Only a PDF too large for any request is passed over.
+ * It ends at the first PDF there is no room for, and one that `accept` turns
+ * down keeps its room. So as a history grows, a PDF goes from file to note and
+ * not back, which would break the prompt cache again. Only a PDF too large for
+ * any request is passed over.
  */
 export function attachPdfs(
   items: object[],
   documents: NotedDocument[],
-  { maxSizeBytes = Infinity }: NonNullable<BuildOptions['inputFiles']>,
+  { maxSizeBytes = Infinity, accept }: NonNullable<BuildOptions['inputFiles']>,
 ): NotedDocument[] {
   const pdfs = documents.filter(isPdf);
   if (pdfs.length === 0) return documents;
@@ -96,6 +97,7 @@ export function attachPdfs(
     }
     room -= added;
     fileRoom -= bytes.length;
+    if (accept && !accept(bytes)) continue;
     content[at] = { ...part, file_data: part.file_data + bytes.toString('base64') };
     attached.add(pdf);
   }

@@ -199,6 +199,16 @@ describe("PDFs and OpenAI's 50 MB of files, with the request byte cap raised", (
     expect(turns).toEqual(['F', 'FF', '-FF', '--FF', '--FF-', '--FF-F', '---F-FF', '-----FFF']);
   });
 
+  it('a file that `accept` turns down keeps its room, so no older note becomes a file', () => {
+    vi.stubEnv('MEMBRANE_MAX_REQUEST_BYTES', String(1000 * MB));
+    const messages = [30, 30, 1].map((size) => from('User', document(pdf(size * MB))));
+    const asked: number[] = [];
+    const { parts, altered } = build(messages, { inputFiles: { accept: ({ length }) => { asked.push(length / MB); return length === MB; } } });
+    expect(parts.map((part) => part.type)).toEqual(['input_text', 'input_text', 'input_file']);
+    expect(asked).toEqual([1, 30]);
+    expect(altered.sort()).toEqual([0, 1]);
+  });
+
   it('the inline files of native items count, and go as given', () => {
     const inMessage = { type: 'message', role: 'user', content: [file(pdf(20 * MB)), { type: 'input_file', file_id: 'file-1' }] };
     const call = { type: 'function_call', call_id: 'c', name: 'fetch', arguments: '{}' };
